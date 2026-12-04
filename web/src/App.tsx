@@ -8,27 +8,12 @@ import { captureBackdrop, hasBackdrop, LockScreen } from './components/LockScree
 import { StorageUnavailable } from './components/StorageDialog.tsx';
 import { VaultShell } from './components/VaultShell.tsx';
 import { ErrorBoundary } from './components/ErrorScreen.tsx';
-import { fade, viewTransition } from './motion.ts';
+import { fade } from './motion.ts';
 
-let firstAppearance = true;
-
-/**
- * Applies the theme as one crossfade of the whole page. Fading each element instead
- * makes inherited text colours lag behind their parents, which reads as flicker.
- */
-export function applyAppearance(a: Appearance, commit?: () => void) {
+export function applyAppearance(a: Appearance) {
   const root = document.documentElement;
-  const first = firstAppearance;
-  firstAppearance = false;
-  if ((root.dataset.theme ?? 'system') === a) return commit?.();
-  const apply = () => {
-    commit?.();
-    if (a === 'system') delete root.dataset.theme;
-    else root.dataset.theme = a;
-  };
-  // Nothing is on screen for the saved theme's first paint, so there's nothing to fade from.
-  if (first) apply();
-  else viewTransition(apply);
+  if (a === 'system') delete root.dataset.theme;
+  else root.dataset.theme = a;
 }
 
 export function App() {

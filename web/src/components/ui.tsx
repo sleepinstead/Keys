@@ -2,12 +2,12 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import type { ButtonHTMLAttributes, CSSProperties, KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useMotionValue, useSpring, useTransform, useVelocity } from 'motion/react';
-import { Check, Copy, Folder, Monitor, Moon, Sun, X } from 'lucide-react';
+import { Check, Copy, Folder, X } from 'lucide-react';
 import { api } from '../api.ts';
 import { dialog, fade, pop, quick, smooth } from '../motion.ts';
 import { isMac } from '../util.ts';
 import { CATEGORY_COLORS } from '../../shared/types.ts';
-import type { Appearance, CategoryColor, EntryType, StrengthResult } from '../../shared/types.ts';
+import type { CategoryColor, EntryType, StrengthResult } from '../../shared/types.ts';
 
 // ---------------------------------------------------------------- tooltip
 
@@ -490,28 +490,6 @@ export function Segmented<T extends string>({
           {value === o.value && <motion.span layoutId={`seg-${id}`} className="segmented-pill" transition={quick} />}
           <span className="segmented-label">{o.label}</span>
         </button>
-      ))}
-    </div>
-  );
-}
-
-/** Three-way theme picker: system, light, dark. */
-export function ThemeToggle({ value, onChange }: { value: Appearance; onChange: (v: Appearance) => void }) {
-  const options: { value: Appearance; label: string; icon: ReactNode }[] = [
-    { value: 'system', label: 'Match system', icon: <Monitor size={16} /> },
-    { value: 'light', label: 'Light', icon: <Sun size={16} /> },
-    { value: 'dark', label: 'Dark', icon: <Moon size={16} /> },
-  ];
-  const values = options.map((o) => o.value);
-  return (
-    <div className="theme-toggle" role="radiogroup" aria-label="Theme" onKeyDown={radioKeys(values, value, onChange)}>
-      {options.map((o) => (
-        <Tooltip key={o.value} content={o.label}>
-          <button type="button" role="radio" aria-checked={value === o.value} aria-label={o.label} tabIndex={radioTabIndex(values, value, o.value)} onClick={() => onChange(o.value)}>
-            {value === o.value && <span className="theme-toggle-pill" />}
-            <span className="theme-toggle-icon">{o.icon}</span>
-          </button>
-        </Tooltip>
       ))}
     </div>
   );

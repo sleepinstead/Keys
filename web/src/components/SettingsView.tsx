@@ -6,7 +6,7 @@ import { api, ApiError, errorMessage, LOCK_EVENT } from '../api.ts';
 import { useConfirm, useSettings, useToast } from '../context.tsx';
 import { collapse, fade } from '../motion.ts';
 import { ENTRY_TYPES } from '../../shared/types.ts';
-import type { BrowserPairing, Category, SyncConflict, SyncStatus, CategoryColor, Credential, EntryType, ExportFormat, PinStatus, StorageInfo, VaultStatus } from '../../shared/types.ts';
+import type { Appearance, BrowserPairing, Category, SyncConflict, SyncStatus, CategoryColor, Credential, EntryType, ExportFormat, PinStatus, StorageInfo, VaultStatus } from '../../shared/types.ts';
 import { isWeakPin } from '../../shared/generator.ts';
 import { CREDENTIAL_NAMES, choiceFromCredential, CredentialPicker } from './credential.tsx';
 import type { CredentialChoice } from './credential.tsx';
@@ -16,7 +16,7 @@ import { StorageDialog } from './StorageDialog.tsx';
 import { ColorMenu } from './ColorMenu.tsx';
 import { Select } from './Select.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
-import { Button, Dialog, Field, IconButton, OtpInput, radioKeys, radioTabIndex, Segmented, Spinner, StrengthMeter, Switch, ThemeToggle, useStrength, FolderIcon } from './ui.tsx';
+import { Button, Dialog, Field, IconButton, OtpInput, radioKeys, radioTabIndex, Segmented, Spinner, StrengthMeter, Switch, useStrength, FolderIcon } from './ui.tsx';
 
 const searchTerms = {
   appearance: 'appearance theme system light dark mode',
@@ -206,11 +206,18 @@ export function SettingsView({
             <Section section="appearance" title="Appearance">
               <div className="group">
                 <div className="setting-row">
-                  <div>
-                    <div className="setting-label">Theme</div>
-                    <div className="setting-desc">Match your system, or always use light or dark.</div>
-                  </div>
-                  <ThemeToggle value={settings.appearance} onChange={(v) => save({ appearance: v })} />
+                  <div className="setting-label">Theme</div>
+                  <Segmented<Appearance>
+                    label="Theme"
+                    size="sm"
+                    value={settings.appearance}
+                    onChange={(appearance) => save({ appearance })}
+                    options={[
+                      { value: 'system', label: 'System' },
+                      { value: 'light', label: 'Light' },
+                      { value: 'dark', label: 'Dark' },
+                    ]}
+                  />
                 </div>
               </div>
             </Section>

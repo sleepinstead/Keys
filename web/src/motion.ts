@@ -39,20 +39,3 @@ export const collapse = {
   transition: reveal,
 };
 
-let latest: ViewTransition | undefined;
-
-/** Runs a theme change as a browser snapshot transition; the flag marks <html> while it plays. */
-export function viewTransition(apply: () => void) {
-  if (!document.startViewTransition) return apply();
-  const root = document.documentElement;
-  root.dataset.themeSwitching = '';
-  const t = document.startViewTransition(apply);
-  latest = t;
-  // A skipped transition (hidden tab, a newer one starting) rejects here, but `apply` has still run.
-  t.ready.catch(() => {});
-  // Only the newest clears the flag, or a skipped one would remove it before the next is captured.
-  t.finished.catch(() => {}).finally(() => {
-    if (latest === t) delete root.dataset.themeSwitching;
-  });
-}
-

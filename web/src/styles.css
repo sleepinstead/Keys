@@ -170,41 +170,6 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-/* The page crossfades as one image, so nothing may animate on its own underneath. */
-:root[data-theme-switching] *,
-:root[data-theme-switching] *::before,
-:root[data-theme-switching] *::after {
-  transition: none !important;
-}
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: 0.22s;
-}
-/* The pill glides above the page crossfade; see-through so the icons stay visible under it. */
-:root[data-theme-switching] .theme-toggle-pill {
-  background: transparent;
-}
-:root[data-theme-switching] .workspace .theme-toggle-pill {
-  view-transition-name: theme-pill-page;
-}
-::view-transition-group(theme-pill-page) {
-  animation-duration: 0.22s;
-  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
-}
-::view-transition-old(theme-pill-page),
-::view-transition-new(theme-pill-page) {
-  animation-duration: 0.22s;
-}
-@media (prefers-reduced-motion: reduce) {
-  ::view-transition-old(root),
-  ::view-transition-new(root),
-  ::view-transition-group(theme-pill-page),
-  ::view-transition-old(theme-pill-page),
-  ::view-transition-new(theme-pill-page) {
-    animation: none;
-  }
-}
-
 h1,
 h2,
 h3 {
@@ -815,45 +780,6 @@ select.input-sm.select,
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-/* Theme toggle: pill with a ring around the active icon. */
-.theme-toggle {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--bg);
-}
-.theme-toggle button {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: none;
-  color: var(--text-4);
-  transition: color 0.15s;
-}
-.theme-toggle button:hover {
-  color: var(--text-2);
-}
-.theme-toggle button[aria-checked='true'] {
-  color: var(--text);
-}
-.theme-toggle-pill {
-  position: absolute;
-  inset: 0;
-  border: 1px solid var(--border);
-  border-radius: 50%;
-  background: var(--bg);
-}
-.theme-toggle-icon {
-  position: relative;
-  display: grid;
 }
 
 /* Badges. */

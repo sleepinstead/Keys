@@ -1,6 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentType } from 'react';
-import { flushSync } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { Menu as MenuIcon, Search } from 'lucide-react';
 import { api, errorMessage, LOCK_EVENT, REFRESH_EVENT } from '../api.ts';
@@ -304,8 +303,10 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
 
   const updateSettings = useCallback(
     async (patch: Partial<Settings>) => {
-      // Flipped inside the transition, before saving, so the toggle's pill can glide between snapshots.
-      const showTheme = (a: Appearance) => applyAppearance(a, () => flushSync(() => setSettings((s) => ({ ...s, appearance: a }))));
+      const showTheme = (appearance: Appearance) => {
+        applyAppearance(appearance);
+        setSettings((s) => ({ ...s, appearance }));
+      };
       const previous = (document.documentElement.dataset.theme ?? 'system') as Appearance;
       if (patch.appearance) showTheme(patch.appearance);
       try {
