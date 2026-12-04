@@ -359,7 +359,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     res.json(checkStrength(password, inputs));
   });
 
-  // Runs for logins without an icon, and when the user picks "Use website icon". It contacts that website directly.
+  // Used by the editor and login icon backfill. It contacts the website directly.
   api.post('/tools/site-icon', json, async (req, res) => {
     keyFor(req);
     const url = typeof req.body?.url === 'string' ? req.body.url.slice(0, 2048) : '';
@@ -491,9 +491,10 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     const key = keyFor(req);
     const icon = sanitizeEntryInput({ type: 'login', title: 'x', icon: req.body?.icon }).icon;
     vault.getEntry(key, req.params.id);
-    // The background website-icon fetch only fills a missing icon, never one the person chose meanwhile.
+    // Only fill a missing icon if the item still has the website we fetched it for.
     const automatic = req.body?.onlyIfEmpty === true;
-    vault.patchEntryData(key, req.params.id, { icon }, automatic ? (d) => !d.icon : undefined, !automatic);
+    const expectedUrl = req.body?.expectedUrl;
+    vault.patchEntryData(key, req.params.id, { icon }, automatic ? (d) => !d.icon && (expectedUrl === undefined || d.url === expectedUrl) : undefined, !automatic);
     res.json(vault.getEntry(key, req.params.id));
   });
 

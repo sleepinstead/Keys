@@ -478,8 +478,11 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
   openRef.current = openEditor;
   // Logins show their website's icon by default.
   useSiteIcons(entries, !settings.hideIcons.login, (batch) => {
-    const byId = new Map(batch.map((e) => [e.id, summarise(e)]));
-    editEntries((list) => (list ?? []).map((e) => byId.get(e.id) ?? e));
+    const byId = new Map(batch.map((e) => [e.id, e]));
+    editEntries((list) => (list ?? []).map((e) => {
+      const updated = byId.get(e.id);
+      return updated?.icon && !e.icon && updated.url === e.url ? { ...e, icon: updated.icon } : e;
+    }));
     if (selectedRef.current && byId.has(selectedRef.current)) setDetailVersion((v) => v + 1);
   });
 

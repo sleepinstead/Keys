@@ -9,6 +9,7 @@ import { api, ApiError, errorMessage } from '../api.ts';
 import { useConfirm, useSettings, useToast } from '../context.tsx';
 import { collapse } from '../motion.ts';
 import { normalizeIcon } from '../icon.ts';
+import { loadSiteIcon, siteIconOrigin, useDraftSiteIcon } from '../siteIcons.ts';
 import { CATEGORY_COLORS } from '../../shared/types.ts';
 import type { Category, CustomField, Entry, EntryInput, EntryType, CategoryColor } from '../../shared/types.ts';
 import { FIELD_LABELS, hostname, modKey, TYPE_LABELS } from '../util.ts';
@@ -39,7 +40,7 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
   const run = async (get: () => Promise<string>, done: string) => {
     setBusy(true);
     try {
-      onChange(await normalizeIcon(await get()));
+      onChange(await get());
       toast(done);
     } catch (e) {
       toast(e instanceof Error && !(e instanceof ApiError) ? e.message : errorMessage(e), 'error');
@@ -55,7 +56,7 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
             label: 'Website icon',
             icon: <Globe size={15} />,
             onSelect: () =>
-              url.trim() ? void run(async () => (await api.siteIcon(url)).icon, 'Website icon added') : toast('Add the website address first, then pick this again.', 'error'),
+              url.trim() ? void run(() => loadSiteIcon(url), 'Website icon added') : toast('Add the website address first, then pick this again.', 'error'),
           },
         ]
       : []),
@@ -271,6 +272,7 @@ function EditorForm({
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ origin: string; icon: string } | null>(null);
   const confirm = useConfirm();
   const uid = useId();
   const fid = (name: string) => `${uid}-${name}`;
@@ -279,11 +281,15 @@ function EditorForm({
   const hasSecret = form.type === 'login' || form.type === 'apiKey';
   const strength = useStrength(form.type === 'login' ? form.password : '', [form.username, form.title, hostname(form.url)]);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
+  const iconOrigin = form.type !== 'note' && !hideIcons[form.type] && !form.icon ? siteIconOrigin(form.url) : '';
+  const previewIcon = preview?.origin === iconOrigin ? preview.icon : '';
+  const loadDraftIcon = useDraftSiteIcon(iconOrigin, (origin, icon) => setPreview({ origin, icon }));
 
   const set = <K extends keyof EntryInput>(k: K, v: EntryInput[K]) => setForm((f) => ({ ...f, [k]: v }));
   const setField = (i: number, patch: Partial<CustomField>) => set('customFields', form.customFields.map((f, j) => (j === i ? { ...f, ...patch } : f)));
 
   async function cancel() {
+    if (saving) return;
     if (dirty && !(await confirm({ title: 'Discard changes?', body: 'Your edits to this item haven’t been saved.', confirmLabel: 'Discard', danger: true }))) return;
     onClose();
   }
@@ -305,6 +311,7 @@ function EditorForm({
       const keep = (shown: boolean, v: string) => (shown || !drop ? v : '');
       const cleaned = {
         ...form,
+        icon: form.icon || previewIcon || (iconOrigin ? await loadDraftIcon(iconOrigin) : ''),
         username: keep(t !== 'note', form.username),
         password: keep(t === 'login' || t === 'apiKey', form.password),
         url: keep(t !== 'note', form.url),
@@ -329,7 +336,7 @@ function EditorForm({
 
   return (
     <form className="dialog-form" onSubmit={submit} onKeyDown={onKeyDown}>
-      <div className="dialog-body editor">
+      <div className="dialog-body editor" inert={saving}>
         {!entry && (
           <Segmented
             label="Item type"
@@ -342,7 +349,7 @@ function EditorForm({
 
         <div className="editor-identity">
           {!hideIcons[form.type] && (
-            <IconPicker icon={form.icon} title={form.title} type={form.type} url={form.url} onChange={(icon) => set('icon', icon)} />
+            <IconPicker icon={form.icon || previewIcon} title={form.title} type={form.type} url={form.url} onChange={(icon) => set('icon', icon)} />
           )}
           <Field label="Name" htmlFor={fid('title')}>
             <input
@@ -527,7 +534,7 @@ function EditorForm({
         <span className="dialog-hint">
           <Kbd>{`${modKey}↵`}</Kbd> to save
         </span>
-        <Button variant="outline" onClick={() => void cancel()}>
+        <Button variant="outline" disabled={saving} onClick={() => void cancel()}>
           Cancel
         </Button>
         <Button type="submit" variant="primary" loading={saving} disabled={!form.title.trim()}>

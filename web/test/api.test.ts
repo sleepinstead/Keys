@@ -105,6 +105,11 @@ test('full vault lifecycle', async () => {
 
   // Setting only the icon is not an edit: updatedAt and the password history stay put.
   const before = r.body.updatedAt;
+  const staleIcon = await call('PUT', `/entries/${id}/icon`, {
+    icon: 'data:image/png;base64,AAAA', onlyIfEmpty: true, expectedUrl: 'old.example',
+  });
+  assert.equal(staleIcon.status, 200);
+  assert.equal(staleIcon.body.icon, '', 'a lookup for the previous URL cannot fill the icon');
   r = await call('PUT', `/entries/${id}/icon`, { icon: 'data:image/png;base64,AAAA' });
   assert.equal(r.body.icon, 'data:image/png;base64,AAAA');
   assert.equal(r.body.updatedAt, before);

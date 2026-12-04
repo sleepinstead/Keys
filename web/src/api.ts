@@ -137,8 +137,8 @@ export const api = {
     request<{ purged: number }>('POST', '/trash/purge', ids === 'all' ? { all: true, current } : { ids, current }),
   deleteEntries: (ids: string[]) => request<{ deleted: number }>('POST', '/entries/delete', { ids }),
   deleteEntry: (entryId: string) => request<{ ok: true }>('DELETE', `/entries/${id(entryId)}`),
-  /** `onlyIfEmpty`: for the background fetch, so it never replaces an icon the person chose. */
-  setIcon: (entryId: string, icon: string, onlyIfEmpty = false) => request<Entry>('PUT', `/entries/${id(entryId)}/icon`, { icon, onlyIfEmpty }),
+  setIcon: (entryId: string, icon: string, expectedUrl: string) =>
+    request<Entry>('PUT', `/entries/${id(entryId)}/icon`, { icon, onlyIfEmpty: true, expectedUrl }),
   clearHistory: (entryId: string) => request<Entry>('DELETE', `/entries/${id(entryId)}/history`),
 
   categories: () => request<Category[]>('GET', '/categories'),

@@ -7,7 +7,7 @@ import { Readable } from 'node:stream';
 import { HttpError } from './validate.ts';
 
 /**
- * Fetches a website's own icon, only when the user asks for it. The request goes
+ * Fetches a website's own icon. The request goes
  * straight to that site (no third-party favicon service), and private, loopback
  * and link-local addresses are refused so this can't be used to probe the local
  * network.
