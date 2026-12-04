@@ -361,7 +361,7 @@ function ThemeButton() {
   );
 }
 
-/** Icon-only lock button. The tooltip says when the vault will lock itself; the icon turns red in the last minute. */
+/** The Lock button's tooltip says when the vault will lock itself. */
 function LockButton({ onLock, expiresAt, idleMs }: { onLock: () => void; expiresAt: number | null; idleMs: number }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -384,7 +384,7 @@ function LockButton({ onLock, expiresAt, idleMs }: { onLock: () => void; expires
       shortcut={`${modKey}⇧L`}
       side="top"
     >
-      <button type="button" className={`btn btn-outline lock-btn${soon ? ' is-soon' : ''}`} onClick={onLock} aria-label={`Lock now. ${note}`}>
+      <button type="button" className="btn lock-btn" onClick={onLock} aria-label={`Lock now. ${note}`}>
         <Lock size={16} />
         <span className="lock-label">Lock</span>
       </button>

@@ -1861,19 +1861,19 @@ svg.dial-layer {
   height: 38px;
   border: 0;
   border-radius: var(--r-xl);
-  background: var(--bg-active);
+  background: var(--danger-soft);
   box-shadow: none;
-  color: var(--text);
+  color: var(--danger-text);
   font-weight: 500;
 }
 .btn.lock-btn:hover {
-  background: var(--border-strong);
+  background: color-mix(in srgb, var(--danger-soft), var(--danger) 10%);
 }
 .sidebar-foot .tt-anchor {
   display: flex;
   flex: 1;
 }
-/* The theme button beside Lock: a circle of the same height and fill. */
+/* The theme button beside Lock: a circle of the same height. */
 .sidebar-foot .tt-anchor:has(.theme-cycle) {
   flex: none;
 }
@@ -1910,11 +1910,6 @@ svg.dial-layer {
     transform: none;
   }
 }
-.btn.lock-btn.is-soon {
-  background: var(--danger-soft);
-  color: var(--danger-text);
-}
-
 /* ------------------------------------------------------------- workspace */
 
 .workspace {

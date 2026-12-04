@@ -24,10 +24,10 @@ Each folder is a complete project of its own: `cd` into it and use its npm comma
 
 | Folder | What it is | Start here |
 | --- | --- | --- |
-| [keys-web](keys-web) | Keys in the browser, served by Node on your computer | `npm run setup`, `npm run build`, `npm start` |
-| [keys-extension](keys-extension) | Browser extension for Chrome, Edge, Brave… | load the folder in `chrome://extensions` |
+| [web](web) | Keys in the browser, served by Node on your computer | `npm run setup`, `npm run build`, `npm start` |
+| [ext](ext) | Browser extension for Chrome, Edge, Brave… | load the folder in `chrome://extensions` |
 
-The extension has no vault of its own: it asks keys-web, which runs on the same computer.
+The extension has no vault of its own: it asks Keys, which runs on the same computer.
 
 ## Where your data lives
 
@@ -44,7 +44,7 @@ Keys has an extension for Chrome, Edge, Brave and other Chromium browsers. It fi
 ![Autofill menu on a login page](pictures/extension.png)
 
 1. Open `chrome://extensions` and turn on **Developer mode**.
-2. Drag the [keys-extension](keys-extension) folder onto the page.
+2. Drag the [ext](ext) folder onto the page.
 3. Click the Keys icon, choose **Connect to Keys**, and paste the code into **Settings → Browser extension**.
 
 A login only fills on its own website, and only after you click it. The extension needs Chrome 120 or newer.

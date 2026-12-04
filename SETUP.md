@@ -11,14 +11,14 @@ You need [Node.js](https://nodejs.org) **24.7 or newer**.
 ### 1. Install and build (once)
 
 ```bash
-cd path/to/keys/keys-web
+cd path/to/keys/web
 npm run setup
 npm run build
 ```
 
 ### 2. Run Keys in the background
 
-From the same `keys-web` folder, paste this into Terminal. It starts Keys now, at every login, and again if it ever stops:
+From the same `web` folder, paste this into Terminal. It starts Keys now, at every login, and again if it ever stops:
 
 ```bash
 cat > ~/Library/LaunchAgents/com.keys.web.plist <<EOF
@@ -49,7 +49,7 @@ Make sure the app opens `127.0.0.1:5174`. One made from `localhost:5173` (the `n
 ### After updating the code
 
 ```bash
-cd path/to/keys/keys-web
+cd path/to/keys/web
 npm run build
 launchctl kickstart -k gui/$(id -u)/com.keys.web
 ```
@@ -74,7 +74,7 @@ Your vault isn't touched by any of this: it stays in `~/Library/Application Supp
 In PowerShell:
 
 ```powershell
-cd path\to\keys\keys-web
+cd path\to\keys\web
 npm run setup
 npm run build
 ```
@@ -82,10 +82,10 @@ npm run build
 ### 2. Run Keys in the background
 
 1. Press **Win + R**, type `shell:startup` and press Enter. Your Startup folder opens.
-2. Create a file there named `Keys.vbs` containing this one line, with your own path to `keys-web`:
+2. Create a file there named `Keys.vbs` containing this one line, with your own path to `web`:
 
    ```vb
-   CreateObject("WScript.Shell").Run "cmd /c cd /d C:\path\to\keys\keys-web && node server/index.ts --production", 0
+   CreateObject("WScript.Shell").Run "cmd /c cd /d C:\path\to\keys\web && node server/index.ts --production", 0
    ```
 
    The `0` means no window opens.
@@ -102,7 +102,7 @@ Keys now opens in its own window from the Start menu and taskbar.
 
 ### After updating the code
 
-Run `npm run build` in `keys-web`, then sign out and back in (or end the `node` process in Task Manager and double-click `Keys.vbs`).
+Run `npm run build` in `web`, then sign out and back in (or end the `node` process in Task Manager and double-click `Keys.vbs`).
 
 ### Removing it
 
@@ -117,9 +117,9 @@ Fills your logins on websites and offers to save new ones, in Chrome, Edge, Brav
 
 ### Install
 
-1. Download `Keys-extension-1.0.0.zip` from the [latest release](https://github.com/sleepinstead/Keys/releases/latest) and unzip it somewhere it can stay. Or use the `keys-extension` folder of this repository.
+1. Download `Keys-extension-1.0.0.zip` from the [latest release](https://github.com/sleepinstead/Keys/releases/latest) and unzip it somewhere it can stay. Or use the `ext` folder of this repository.
 2. Open `chrome://extensions` (`edge://extensions` in Edge) and turn on **Developer mode**.
-3. Choose **Load unpacked** and pick the unzipped folder.
+3. Choose **Load unpacked** and pick the unzipped folder or the repository’s `ext` folder.
 4. Pin Keys to the toolbar from the puzzle-piece menu.
 
 ### Connect it to Keys

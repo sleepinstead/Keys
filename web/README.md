@@ -2,7 +2,7 @@
 
 The Keys interface and vault, served by Node on your own computer.
 
-Needs **Node.js 24.7 or newer** (nodejs.org). Then, from this `keys-web` folder:
+Needs **Node.js 24.7 or newer** (nodejs.org). Then, from this `web` folder:
 
 ```
 npm run setup     # once, and after pulling changes: installs what Keys needs

@@ -1205,7 +1205,7 @@ function BrowserSection({ initial, connect, onConnectDone }: { initial: BrowserP
           <div className="dialog-body stack">
             <ol className="connect-steps">
               <li>
-                In the browser, open <code>chrome://extensions</code>, turn on Developer mode and choose <strong>Load unpacked</strong>. Pick the <code>keys-extension</code> folder inside Keys.
+                In the browser, open <code>chrome://extensions</code>, turn on Developer mode and choose <strong>Load unpacked</strong>. Pick the <code>ext</code> folder inside Keys.
               </li>
               <li>Open the Keys extension and choose <strong>Connect to Keys</strong>.</li>
               <li>Type the code it shows here.</li>

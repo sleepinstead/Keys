@@ -1,4 +1,4 @@
-# Keys: what never goes into git. Applies to every folder (keys-web, keys-extension).
+# Keys: what never goes into git. Applies to every folder (web, ext).
 
 # ---------------------------------------------------------------- dependencies
 node_modules/
@@ -15,8 +15,8 @@ out/
 vite.config.ts.timestamp-*
 
 # Packed browser extension (load the folder unpacked; store builds are made from it)
-keys-extension/*.crx
-keys-extension/*.zip
+ext/*.crx
+ext/*.zip
 
 # ---------------------------------------------------------------- caches and test output
 .cache/
