@@ -66,19 +66,6 @@ export function downloadFile(filename: string, mime: string, content: string): v
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** Saves base64-encoded binary content (e.g. a SQLite file) as a download. */
-export function downloadBytes(filename: string, mime: string, base64: string): void {
-  const bytes = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
-  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 export const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 export const modKey = isMac ? '⌘' : 'Ctrl';
 /** Cloud folders people keep the database in, as this system names them. */

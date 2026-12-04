@@ -106,7 +106,6 @@ export const api = {
   sync: () => request<SyncStatus>('GET', '/sync'),
   mergeConflict: (path: string) => request<{ merged: number; skipped: number }>('POST', '/sync/merge', { path }),
   browseStorage: (mode: 'open' | 'save') => request<{ path: string | null }>('POST', '/storage/browse', { mode }),
-  storageTemplate: () => request<{ filename: string; data: string }>('GET', '/storage/template'),
   setup: (password: string, type: CredentialType = 'password') => request<VaultStatus>('POST', '/setup', { password, type }),
   unlock: (password: string) => request<VaultStatus>('POST', '/unlock', { password }),
   unlockPin: (pin: string) => request<VaultStatus>('POST', '/unlock/pin', { pin }),

@@ -7,7 +7,7 @@ import { CREDENTIAL_NAMES } from './credential.tsx';
 import { Button, Dialog, OtpInput } from './ui.tsx';
 import { cloudFolders } from '../util.ts';
 
-export type StorageMode = 'connect' | 'create' | 'move' | 'default' | 'wipe';
+export type StorageMode = 'connect' | 'create' | 'move' | 'wipe';
 
 const COPY: Record<StorageMode, { title: string; description: string; action: string; placeholder: string }> = {
   connect: {
@@ -21,12 +21,6 @@ const COPY: Record<StorageMode, { title: string; description: string; action: st
     description: 'Create an empty database in a folder you choose, then choose how it unlocks.',
     action: 'Create',
     placeholder: '~/Library/Mobile Documents/com~apple~CloudDocs/Keys.sqlite',
-  },
-  default: {
-    title: 'Use the built-in database',
-    description: 'Keys will lock and open the file inside its own folder. Your current file isn’t changed or deleted.',
-    action: 'Switch',
-    placeholder: '',
   },
   wipe: {
     title: 'Erase this database?',
@@ -63,7 +57,7 @@ export function StorageDialog({
   const [browsing, setBrowsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const copy = mode ? COPY[mode] : COPY.connect;
-  const needsPath = mode !== 'default' && mode !== 'wipe';
+  const needsPath = mode !== 'wipe';
   const requiresCredential = credential !== null && credential.type !== 'none';
 
   useEffect(() => {
@@ -96,8 +90,6 @@ export function StorageDialog({
       onDone(
         mode === 'wipe'
           ? await api.wipeStorage(secret)
-          : mode === 'default'
-          ? await api.defaultStorage(secret)
           : await (mode === 'create' ? api.createStorage : mode === 'move' ? api.moveStorage : api.connectStorage)(path, secret),
       );
     } catch (err) {

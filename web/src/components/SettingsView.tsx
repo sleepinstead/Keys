@@ -11,7 +11,7 @@ import { isWeakPin } from '../../shared/generator.ts';
 import { CREDENTIAL_NAMES, choiceFromCredential, CredentialPicker } from './credential.tsx';
 import type { CredentialChoice } from './credential.tsx';
 
-import { cloudFolders, downloadBytes, downloadFile, plural, timeAgo, TYPE_LABELS } from '../util.ts';
+import { cloudFolders, downloadFile, plural, timeAgo, TYPE_LABELS } from '../util.ts';
 import { StorageDialog } from './StorageDialog.tsx';
 import { ColorMenu } from './ColorMenu.tsx';
 import { Select } from './Select.tsx';
@@ -25,7 +25,7 @@ const searchTerms = {
   locking: 'locking',
   pin: 'unlock with a PIN quick unlock setup change master password',
   audit: 'security audit',
-  storage: 'database file location path connect move download new empty database built in default erase wipe iCloud Google Drive',
+  storage: 'database file location path connect move create new empty database erase wipe iCloud Google Drive',
   sharing: 'your other devices computers sync shared conflicts conflicting copy merge',
   backup: 'backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password',
   categories: 'categories folders manage rename create delete add recolour organize',
@@ -413,21 +413,7 @@ function SharingSection({ sync, onMerged }: { sync: SyncStatus | null; onMerged:
 /** Where the database file lives, and ways to connect, move or create one. */
 function StorageSection({ storage, credential, onMoved }: { storage: StorageInfo; credential: Credential; onMoved: () => Promise<void> }) {
   const [mode, setMode] = useState<StorageMode | null>(null);
-  const [downloading, setDownloading] = useState(false);
   const toast = useToast();
-
-  async function download() {
-    setDownloading(true);
-    try {
-      const { filename, data } = await api.storageTemplate();
-      downloadBytes(filename, 'application/vnd.sqlite3', data);
-      toast('Empty database downloaded. Move it anywhere, then connect it');
-    } catch (e) {
-      toast(errorMessage(e), 'error');
-    } finally {
-      setDownloading(false);
-    }
-  }
 
   return (
     <Section section="storage" title="Database" lede={`Keep the file anywhere: a folder, ${cloudFolders}.`}>
@@ -473,30 +459,12 @@ function StorageSection({ storage, credential, onMoved }: { storage: StorageInfo
         <div className="setting-row">
           <div>
             <div className="setting-label">New empty database</div>
-            <div className="setting-desc">Download one to place anywhere, then connect it.</div>
+            <div className="setting-desc">Choose where to save the new file.</div>
           </div>
-          <div className="row-buttons">
-            {storage.canBrowse && (
-              <Button size="sm" variant="outline" onClick={() => setMode('create')}>
-                Create
-              </Button>
-            )}
-            <Button size="sm" variant="outline" icon={<FileDown size={14} />} loading={downloading} onClick={() => void download()}>
-              Download
-            </Button>
-          </div>
+          <Button size="sm" variant="outline" onClick={() => setMode('create')}>
+            Create
+          </Button>
         </div>
-        {!storage.isDefault && (
-          <div className="setting-row">
-            <div>
-              <div className="setting-label">Built-in location</div>
-              <div className="setting-desc">Go back to Keys’ default file on this computer.</div>
-            </div>
-            <Button size="sm" variant="outline" onClick={() => setMode('default')}>
-              Use built-in
-            </Button>
-          </div>
-        )}
         <div className="setting-row">
           <div>
             <div className="setting-label">Erase this database</div>
