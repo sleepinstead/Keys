@@ -7,7 +7,7 @@ import { applyAppearance } from '../App.tsx';
 import { SettingsProvider, useConfirm, useToast } from '../context.tsx';
 import { fade } from '../motion.ts';
 import { useSiteIcons } from '../siteIcons.ts';
-import type { Appearance, AuditReport, SyncStatus, Category, CategoryColor, Entry, EntrySummary, EntryType, Settings, VaultStatus } from '../../shared/types.ts';
+import type { Appearance, AuditReport, SyncStatus, Category, CategoryColor, Entry, EntrySummary, EntryType, Settings, SettingsPatch, VaultStatus } from '../../shared/types.ts';
 import { hostname, isTypingTarget, modKey, TYPE_LABELS } from '../util.ts';
 import { CommandPalette } from './CommandPalette.tsx';
 import type { PaletteActions } from './CommandPalette.tsx';
@@ -302,7 +302,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
 
 
   const updateSettings = useCallback(
-    async (patch: Partial<Settings>) => {
+    async (patch: SettingsPatch) => {
       const showTheme = (appearance: Appearance) => {
         applyAppearance(appearance);
         setSettings((s) => ({ ...s, appearance }));
@@ -360,12 +360,12 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
   const closeSettings = useCallback(() => {
     setSettingsOpen(false);
     setConnectBrowser(false);
-    requestAnimationFrame(() => {
-      const opener = settingsReturnFocus.current;
-      const fallback = narrow ? menuButton.current : document.querySelector<HTMLElement>('.nav-item[aria-current="page"]');
-      (opener?.isConnected && !opener.closest('[inert]') ? opener : fallback)?.focus({ preventScroll: true });
-    });
-  }, [narrow]);
+  }, []);
+  const restoreSettingsFocus = () => {
+    const opener = settingsReturnFocus.current;
+    const fallback = narrow ? menuButton.current : document.querySelector<HTMLElement>('.nav-item[aria-current="page"]');
+    return opener?.isConnected && opener !== document.body && !opener.closest('[inert]') ? opener : fallback;
+  };
   useEffect(() => {
     const check = () => {
       if (window.location.hash !== '#connect-browser') return;
@@ -702,7 +702,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
         <EntryEditorDialog state={editor} categories={categories} onSaved={onSaved} onClose={() => setEditor(null)} />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} entries={entries ?? []} actions={paletteActions} />
       </div>
-      <Dialog open={settingsOpen} onClose={closeSettings} placement="right" className="dialog-settings" title="Settings" bare>
+      <Dialog open={settingsOpen} onClose={closeSettings} placement="right" className="dialog-settings" title="Settings" returnFocus={restoreSettingsFocus} bare>
         <Suspense fallback={<div className="dialog-body settings-loading" role="status" aria-label="Loading settings"><Spinner /></div>}>
           <SettingsView
             target={settingsTarget}

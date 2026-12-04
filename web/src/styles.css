@@ -14,6 +14,10 @@
   --r-lg: 10px;
   --r-xl: 12px;
   --r-2xl: 16px;
+  --popup-radius: 14px;
+  --popup-padding: 5px;
+  --popup-row-radius: 9px;
+  --popup-z: 150;
 
   --sidebar-w: 240px;
   --list-w: 336px;
@@ -157,7 +161,12 @@ body,
   height: 100%;
 }
 
+#root {
+  isolation: isolate;
+}
+
 body {
+  position: relative;
   margin: 0;
   overflow: hidden;
   background: var(--bg);
@@ -291,13 +300,15 @@ a {
 .tt-anchor {
   display: inline-flex;
 }
+.tooltip-positioner {
+  z-index: calc(var(--popup-z) + 10);
+  pointer-events: none;
+}
 .tooltip {
-  position: fixed;
-  z-index: 1000;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  max-width: 260px;
+  max-width: min(260px, var(--available-width, 100vw));
   padding: 5px 9px;
   border-radius: 7px;
   background: var(--tooltip-bg);
@@ -305,18 +316,9 @@ a {
   font-size: 12px;
   font-weight: 500;
   line-height: 1.35;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   pointer-events: none;
   box-shadow: var(--shadow-md);
-}
-.tooltip-top {
-  transform-origin: bottom center;
-}
-.tooltip-bottom {
-  transform-origin: top center;
-}
-.tooltip-right {
-  transform-origin: left center;
 }
 .tooltip-sub {
   display: block;
@@ -665,8 +667,10 @@ select.input-sm.select,
   gap: 16px;
 }
 
+/* A native button supplies the switch's focus and press behavior. */
 .switch {
   --sw-thumb: 22px;
+  --sw-travel: calc(50px - var(--sw-thumb) - 6px);
   --sw-off: color-mix(in srgb, var(--text) 9%, var(--bg));
   position: relative;
   flex: none;
@@ -677,10 +681,9 @@ select.input-sm.select,
   border-radius: 999px;
   background: var(--sw-off);
   cursor: pointer;
-  touch-action: none;
-  transition: background 0.42s;
+  transition: background-color 0.22s var(--ease);
 }
-.switch[data-on='true'] {
+.switch[data-checked] {
   background: var(--text);
 }
 .switch:disabled {
@@ -691,28 +694,22 @@ select.input-sm.select,
   outline: none;
   box-shadow: var(--focus-ring);
 }
-.switch-blobs {
-  position: absolute;
-  inset: 0;
-}
 .switch-knob {
   position: absolute;
-  top: 50%;
-  left: 0;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
   width: var(--sw-thumb);
   height: var(--sw-thumb);
-  margin-top: calc(var(--sw-thumb) / -2);
-  border-radius: 999px;
+  border-radius: 50%;
   background: color-mix(in srgb, var(--text) 19%, var(--sw-off));
-  transition: background 0.42s;
+  transition: background-color 0.22s var(--ease), transform 0.22s var(--ease);
 }
-.switch[data-on='true'] .switch-knob {
+.switch[data-checked] .switch-knob {
   background: var(--bg);
+  transform: translateX(var(--sw-travel));
 }
-@media (prefers-reduced-motion: reduce) {
-  .switch-knob {
-    transition-duration: 0.16s;
-  }
+.switch[data-checked]:dir(rtl) .switch-knob {
+  transform: translateX(calc(-1 * var(--sw-travel)));
 }
 /* Segmented control: grey track, white pill (as in Login / Sign Up). */
 .segmented {
@@ -1119,8 +1116,6 @@ select.input-sm.select,
   border-color: var(--good);
   background: color-mix(in srgb, var(--good) 7%, var(--bg));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 10%, transparent);
-  animation: otp-wave 0.4s var(--ease) backwards;
-  animation-delay: calc(var(--i) * 30ms);
 }
 .otp[data-success] .otp-dot {
   background: var(--good);
@@ -1202,15 +1197,6 @@ select.input-sm.select,
     transform: translateX(7px);
   }
 }
-@keyframes otp-wave {
-  40% {
-    transform: translateY(-2px);
-  }
-  100% {
-    transform: none;
-  }
-}
-
 /* ================================================================== lock */
 
 .lock {
@@ -2283,6 +2269,10 @@ svg.dial-layer {
   position: absolute;
   inset: 0;
   background: var(--overlay);
+  transition: opacity 0.18s var(--ease);
+}
+.dialog-overlay:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
 }
 .dialog {
   position: relative;
@@ -2290,11 +2280,20 @@ svg.dial-layer {
   flex-direction: column;
   width: min(460px, 100%);
   max-height: min(86vh, 760px);
+  max-height: min(86dvh, 760px);
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 18px;
   background: var(--bg);
   box-shadow: var(--shadow-lg);
+  transition: opacity 0.22s var(--ease), transform 0.22s var(--ease);
+}
+.dialog:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  transform: translateY(6px) scale(0.98);
+}
+.dialog-settings:is([data-starting-style], [data-ending-style]) {
+  transform: translateX(100%);
 }
 .dialog:focus {
   outline: none;
@@ -2473,6 +2472,13 @@ svg.dial-layer {
   .settings-section .setting-row {
     flex-wrap: wrap;
   }
+  .settings-section .setting-row:has(> .switch, > .select-trigger) {
+    flex-wrap: nowrap;
+  }
+  .settings-section .setting-row > .select-trigger {
+    flex: none;
+    max-width: 50%;
+  }
 }
 
 .editor {
@@ -2499,28 +2505,32 @@ svg.dial-layer {
 
 /* ================================================================= menus */
 
-.menu-root {
-  position: relative;
-  display: inline-flex;
+/* Portaled surfaces use the same layering, border and entrance motion. */
+:is(.menu-positioner, .select-positioner, .color-menu-positioner) {
+  z-index: var(--popup-z);
 }
-.menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  z-index: 60;
-  min-width: 200px;
-  padding: 5px;
+:is(.menu, .select-menu, .color-menu) {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--popup-radius);
   background: var(--bg);
   box-shadow: var(--shadow-lg);
+  outline: none;
 }
-.menu-end {
-  right: 0;
-  transform-origin: top right;
+:is(.menu, .select-menu, .color-menu, .tooltip) {
+  transform-origin: var(--transform-origin, center);
+  transition: opacity 0.15s var(--ease), transform 0.15s var(--ease);
 }
-.menu-start {
-  left: 0;
-  transform-origin: top left;
+:is(.menu, .select-menu, .color-menu, .tooltip):is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  transform: scale(0.98);
+}
+.menu {
+  min-width: min(200px, var(--available-width, 100vw));
+  max-width: min(320px, var(--available-width, 100vw));
+  max-height: var(--available-height);
+  padding: var(--popup-padding);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 .menu-heading {
   padding: 6px 9px 4px;
@@ -2538,16 +2548,17 @@ svg.dial-layer {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 34px;
-  padding: 0 9px;
+  min-height: 34px;
+  padding: 5px 9px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--popup-row-radius);
   background: none;
   font-size: 13.5px;
   font-weight: 500;
   text-align: left;
 }
 .menu button:hover,
+.menu button[data-highlighted],
 .menu button:focus-visible {
   outline: none;
   background: var(--bg-hover);
@@ -2604,6 +2615,17 @@ svg.dial-layer {
   color: var(--text);
   font-size: 15.5px;
 }
+.palette-close {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.palette-close:focus-visible {
+  outline: 2px solid var(--text-3);
+  outline-offset: 2px;
+  border-radius: var(--r-sm);
+}
 .palette-input:focus {
   outline: none;
 }
@@ -2632,8 +2654,9 @@ svg.dial-layer {
   border-radius: 10px;
   background: none;
   text-align: left;
+  cursor: pointer;
 }
-.palette-row[aria-selected='true'] {
+.palette-row[data-highlighted] {
   background: var(--bg-hover);
 }
 .palette-icon {
@@ -2661,7 +2684,12 @@ svg.dial-layer {
   white-space: nowrap;
 }
 .palette-enter {
+  flex: none;
+  visibility: hidden;
   color: var(--text-3);
+}
+.palette-row[data-highlighted] .palette-enter {
+  visibility: visible;
 }
 .palette-empty {
   padding: 28px 16px;
@@ -2687,8 +2715,8 @@ svg.dial-layer {
 
 .toasts {
   position: fixed;
-  right: 20px;
-  bottom: 20px;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -2699,6 +2727,10 @@ svg.dial-layer {
 }
 .toast {
   display: flex;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  transform: translate(var(--toast-swipe-movement-x, 0px), var(--toast-swipe-movement-y, 0px));
+  transition: opacity 0.18s var(--ease), transform 0.18s var(--ease);
   align-items: center;
   gap: 9px;
   padding: 10px 14px 10px 12px;
@@ -2708,6 +2740,21 @@ svg.dial-layer {
   font-size: 13.5px;
   font-weight: 500;
   box-shadow: var(--shadow-lg);
+}
+.toast:is([data-starting-style], [data-ending-style]) {
+  opacity: 0;
+  transform: translateX(16px);
+  pointer-events: none;
+}
+.toast[data-limited] {
+  display: none;
+}
+.toast[data-swiping] {
+  transition: none;
+}
+.toasts:focus-visible {
+  outline: 2px solid var(--text-3);
+  outline-offset: 4px;
 }
 .toast svg {
   flex: none;
@@ -3448,6 +3495,7 @@ svg.dial-layer {
   .dialog {
     width: 100%;
     max-height: 92vh;
+    max-height: 92dvh;
     border-radius: 18px 18px 0 0;
   }
   .lock-backdrop {
@@ -4107,7 +4155,8 @@ svg.dial-layer {
     border-color 0.15s var(--ease),
     box-shadow 0.15s var(--ease);
 }
-.toolbar:has(.search-input:focus) {
+.toolbar:has(.search-input:focus),
+.settings-search > .input:focus {
   border-color: var(--border-strong);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--text) 7%, transparent);
 }
@@ -4359,15 +4408,8 @@ svg.dial-layer {
   margin: -4px 0 -4px -6px;
 }
 .color-menu {
-  position: fixed;
-  z-index: 1000;
-  width: 236px;
+  width: min(236px, var(--available-width, 100vw));
   padding: 10px 12px 12px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--bg);
-  box-shadow: var(--shadow-lg);
-  transform-origin: top left;
 }
 .color-menu-head {
   display: flex;
@@ -4503,39 +4545,35 @@ svg.dial-layer {
   color: var(--text-4);
   transition: transform 0.2s var(--ease);
 }
-.select-trigger[data-open] {
+.select-trigger[data-popup-open] {
   border-color: var(--text-3);
   box-shadow: var(--focus);
 }
-.select-trigger[data-open] .select-chevron {
+.select-trigger[data-popup-open] .select-chevron {
   transform: rotate(180deg);
 }
 .select-menu {
-  position: fixed;
-  z-index: 1100;
-  max-height: 320px;
-  margin: 0;
-  padding: 5px;
+  min-width: min(max(160px, var(--anchor-width)), var(--available-width));
+  max-width: var(--available-width);
+  padding: var(--popup-padding);
+}
+.select-list {
+  max-height: min(320px, calc(var(--available-height) - 12px));
   overflow-y: auto;
-  list-style: none;
-  border: 1px solid var(--border);
-  border-radius: 14px; /* matches the context menu */
-  background: var(--bg);
-  box-shadow: var(--shadow-lg);
-  outline: none;
+  overscroll-behavior: contain;
 }
 .select-option {
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 32px;
-  padding: 0 12px 0 8px;
-  border-radius: 9px; /* 14px menu less its 5px padding */
+  min-height: 32px;
+  padding: 5px 12px 5px 8px;
+  border-radius: var(--popup-row-radius);
   font-size: 13.5px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   cursor: pointer;
 }
-.select-option[data-active] {
+.select-option[data-highlighted] {
   background: var(--bg-muted);
 }
 .select-option[aria-selected='true'] {
@@ -4840,6 +4878,7 @@ svg.dial-layer {
 .menu .menu-swatch {
   width: 20px;
   height: 20px;
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: 999px;
@@ -5188,19 +5227,15 @@ svg.dial-layer {
   font-size: 12.5px;
 }
 
-/* Right-click menu: placed at the pointer, so it's fixed rather than hung under a trigger. */
+/* Context menus share the menu surface, with a stable preferred width. */
 .menu [role^='menuitem']:disabled {
   opacity: 0.45;
   cursor: default;
   background: none;
 }
 .menu-context {
-  position: fixed;
-  top: auto;
-  z-index: 150; /* above dialogs (100), below toasts (200) */
-  width: 224px; /* fixed: wide enough to breathe, and the same for every item */
+  width: min(224px, var(--available-width, 100vw));
   min-width: 0;
-  transform-origin: top left;
 }
 
 /* Bulk selection in the item list */
@@ -5763,7 +5798,7 @@ svg.dial-layer {
 /* While Keys locks, the outgoing vault's dialogs, menus and palette vanish at once. */
 body[data-locking] .dialog-layer,
 body[data-locking] .palette-layer,
-body[data-locking] .menu {
+body[data-locking] :is(.menu-positioner, .select-positioner, .color-menu-positioner, .tooltip-positioner, .toasts) {
   display: none !important;
 }
 
@@ -5771,6 +5806,13 @@ body[data-locking] .menu {
 .menu [role^='menuitem']:focus-visible {
   outline: none;
   box-shadow: inset var(--focus-ring);
+}
+
+@media (pointer: coarse) {
+  .menu button[role^='menuitem']:not(.menu-swatch),
+  .select-option {
+    min-height: 40px;
+  }
 }
 
 /* Reused passwords, grouped: each card is one password and every login that shares it. */

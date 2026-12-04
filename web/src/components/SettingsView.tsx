@@ -16,7 +16,7 @@ import { StorageDialog } from './StorageDialog.tsx';
 import { ColorMenu } from './ColorMenu.tsx';
 import { Select } from './Select.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
-import { Button, Dialog, Field, IconButton, OtpInput, radioKeys, radioTabIndex, Segmented, Spinner, StrengthMeter, Switch, useStrength, FolderIcon } from './ui.tsx';
+import { Button, Dialog, Field, IconButton, Input, OtpInput, RadioGroup, RadioOption, Segmented, Spinner, StrengthMeter, Switch, ToggleButton, useStrength, FolderIcon } from './ui.tsx';
 
 const searchTerms = {
   appearance: 'appearance theme system light dark mode',
@@ -156,6 +156,14 @@ export function SettingsView({
   const hasSearch = terms.length > 0;
 
   useEffect(() => {
+    // The drawer can open before the lazy Settings module finishes loading.
+    const drawer = search.current?.closest('.dialog-settings');
+    if (drawer && document.activeElement === drawer && !target && !connectBrowser && !matchMedia('(pointer: coarse)').matches) {
+      search.current?.focus({ preventScroll: true });
+    }
+  }, [target, connectBrowser]);
+
+  useEffect(() => {
     if (target || connectBrowser) setQuery('');
   }, [target, connectBrowser]);
 
@@ -227,15 +235,14 @@ export function SettingsView({
                 {(Object.keys(TYPE_LABELS) as EntryType[]).map((type) => {
                   const shown = !settings.hideIcons[type];
                   return (
-                    <button
+                    <ToggleButton
                       key={type}
-                      type="button"
                       className="icon-chip"
-                      aria-pressed={shown}
-                      onClick={() => save({ hideIcons: { ...settings.hideIcons, [type]: shown } })}
+                      pressed={shown}
+                      onPressedChange={(pressed) => save({ hideIcons: { [type]: !pressed } })}
                     >
                       {TYPE_LABELS[type].many}
-                    </button>
+                    </ToggleButton>
                   );
                 })}
               </div>
@@ -602,7 +609,7 @@ function CredentialField({
 
   return (
     <Field label={label} htmlFor={id} hint={hint}>
-      <input id={id} type="password" className="input" autoComplete="current-password" value={value} onChange={(e) => onChange(e.target.value)} />
+      <Input id={id} type="password" className="input" autoComplete="current-password" value={value} onChange={(e) => onChange(e.target.value)} />
     </Field>
   );
 }
@@ -887,8 +894,8 @@ function CategoriesSection({ categories, onChanged }: { categories: Category[]; 
                 label={`Folder colour for ${c.name}`}
                 value={c.color}
                 onChange={(color) => void recolor(c, color)}
-                trigger={(props) => (
-                  <IconButton label={`Folder colour for ${c.name}`} className="cat-color-btn" {...props}>
+                trigger={(
+                  <IconButton label={`Folder colour for ${c.name}`} className="cat-color-btn">
                     <FolderIcon color={c.color} />
                   </IconButton>
                 )}
@@ -943,8 +950,8 @@ function CategoriesSection({ categories, onChanged }: { categories: Category[]; 
                 label="Folder colour for the new category"
                 value={newColor}
                 onChange={setNewColor}
-                trigger={(props) => (
-                  <IconButton label="Folder colour" className="cat-color-btn" {...props}>
+                trigger={(
+                  <IconButton label="Folder colour" className="cat-color-btn">
                     <FolderIcon color={newColor} />
                   </IconButton>
                 )}
@@ -1119,7 +1126,7 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
 
                 </div>
                 <Field label="Type it again" htmlFor="cp-again">
-                  <input id="cp-again" type={showNew ? 'text' : 'password'} className="input" autoComplete="new-password" spellCheck={false} value={again} onChange={(e) => setAgain(e.target.value)} />
+                  <Input id="cp-again" type={showNew ? 'text' : 'password'} className="input" autoComplete="new-password" spellCheck={false} value={again} onChange={(e) => setAgain(e.target.value)} />
                 </Field>
               </>
             ) : choice.type === 'pin' ? (
@@ -1150,8 +1157,6 @@ const EXPORT_FORMATS: { value: ExportFormat; label: string; description: string;
   { value: 'json', label: 'JSON', description: 'Unencrypted, with every field and note.', icon: <FileDown size={18} /> },
   { value: 'csv', label: 'CSV', description: 'Unencrypted, for browsers and other apps.', icon: <FileSpreadsheet size={18} /> },
 ];
-
-const FORMAT_VALUES = EXPORT_FORMATS.map((f) => f.value);
 
 /** One tile for backups: export and import, each opening its own dialog. */
 /** Browsers whose Keys extension may fill passwords, and connecting a new one. */
@@ -1365,15 +1370,15 @@ function ExportForm({ credential, onDone }: { credential: Credential; onDone: ()
   return (
     <form className="dialog-form" onSubmit={submit}>
       <div className="dialog-body stack export-dialog">
-        <div className="format-grid" role="radiogroup" aria-label="Export format" onKeyDown={radioKeys(FORMAT_VALUES, format, setFormat)}>
+        <RadioGroup<ExportFormat> className="format-grid" aria-label="Export format" value={format} onValueChange={setFormat}>
           {EXPORT_FORMATS.map((f) => (
-            <button key={f.value} type="button" role="radio" aria-checked={format === f.value} tabIndex={radioTabIndex(FORMAT_VALUES, format, f.value)} className="format-card" onClick={() => setFormat(f.value)}>
+            <RadioOption key={f.value} value={f.value} className="format-card">
               <span className="tile-icon">{f.icon}</span>
               <span className="format-label">{f.label}</span>
               <span className="format-desc">{f.description}</span>
-            </button>
+            </RadioOption>
           ))}
-        </div>
+        </RadioGroup>
         <div className="field">
           <span className="field-label" id="ex-types">
             Include
@@ -1382,12 +1387,12 @@ function ExportForm({ credential, onDone }: { credential: Credential; onDone: ()
             {ENTRY_TYPES.map((t) => {
               const on = types.includes(t);
               return (
-                <button key={t} type="button" className="set-chip" aria-pressed={on} disabled={on && types.length === 1} title={on && types.length === 1 ? 'Choose at least one' : undefined} onClick={() => toggleType(t)}>
+                <ToggleButton key={t} className="set-chip" pressed={on} disabled={on && types.length === 1} title={on && types.length === 1 ? 'Choose at least one' : undefined} onPressedChange={() => toggleType(t)}>
                   <span className="set-check" aria-hidden="true">
                     {on && <Check size={12} strokeWidth={3} />}
                   </span>
                   <span className="set-label">{TYPE_LABELS[t].many}</span>
-                </button>
+                </ToggleButton>
               );
             })}
           </div>
@@ -1527,7 +1532,7 @@ function ImportForm({ onImported, onDone }: { onImported: () => Promise<void>; o
           {needsPassword && (
             <motion.div className="collapse" {...collapse}>
               <Field label="File password" htmlFor="im-pass">
-                <input id="im-pass" type="password" className="input" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
+                <Input id="im-pass" type="password" className="input" autoFocus value={password} onChange={(e) => setPassword(e.target.value)} />
               </Field>
             </motion.div>
           )}

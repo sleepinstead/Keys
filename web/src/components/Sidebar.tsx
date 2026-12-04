@@ -240,8 +240,8 @@ export function Sidebar({
                         label={`Folder colour for ${c.name}`}
                         value={c.color}
                         onChange={(next) => void onEditCategory(c.id, { color: next })}
-                        trigger={(props) => (
-                          <IconButton label="Folder colour" className="icon-btn-xs" {...props}>
+                        trigger={(
+                          <IconButton label="Folder colour" className="icon-btn-xs">
                             <FolderIcon color={c.color} />
                           </IconButton>
                         )}
@@ -287,8 +287,8 @@ export function Sidebar({
                         label="Folder colour for the new category"
                         value={color}
                         onChange={setColor}
-                        trigger={(props) => (
-                          <IconButton label="Folder colour" className="icon-btn-xs" {...props}>
+                        trigger={(
+                          <IconButton label="Folder colour" className="icon-btn-xs">
                             <FolderIcon color={color} />
                           </IconButton>
                         )}

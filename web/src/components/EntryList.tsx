@@ -6,7 +6,7 @@ import { undoDelete, useCopy, useSettings, useToast } from '../context.tsx';
 import type { Category, Entry, EntrySummary, EntryType } from '../../shared/types.ts';
 import { hostname, plural, safeHref, TYPE_LABELS } from '../util.ts';
 import { TYPE_ICONS } from './Sidebar.tsx';
-import { Button, ContextMenu, EmptyState, IconButton, Kbd, Menu, Monogram, Tooltip } from './ui.tsx';
+import { Button, ContextMenu, EmptyState, IconButton, Kbd, Menu, Monogram, Tooltip, useContextMenu } from './ui.tsx';
 import type { MenuItem } from './ui.tsx';
 
 export type Sort = 'name' | 'recent';
@@ -51,8 +51,7 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
   const { hideIcons, categoriesEnabled } = useSettings().settings;
   const copy = useCopy();
   const toast = useToast();
-  const [menu, setMenu] = useState<{ x: number; y: number; entry: EntrySummary; row: HTMLElement } | null>(null);
-  const closeMenu = useCallback(() => setMenu(null), []);
+  const { menu, open: openMenu, close: closeMenu } = useContextMenu<EntrySummary>();
 
   // Bulk selection: the Select button, ⌘/Ctrl-click to toggle, Shift-click for a range.
   const [selecting, setSelecting] = useState(false);
@@ -125,14 +124,6 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
       return `Moved ${plural(ids.length, 'item')} to ${categories.find((c) => c.id === categoryId)?.name ?? 'no category'}`;
     });
   const deleteAll = () => void bulk(async () => (await api.deleteEntries(ids), `Moved ${plural(ids.length, 'item')} to Recently deleted`), ids);
-
-  const openMenu = (e: MouseEvent<HTMLButtonElement>, entry: EntrySummary) => {
-    e.preventDefault(); // opens the menu only; the item itself stays closed
-    // The keyboard's menu key reports no pointer position: open under the row instead.
-    const r = e.currentTarget.getBoundingClientRect();
-    const keyboard = e.clientX === 0 && e.clientY === 0;
-    setMenu({ x: keyboard ? r.left + 16 : e.clientX, y: keyboard ? r.bottom : e.clientY, entry, row: e.currentTarget });
-  };
 
   // Summaries carry no secrets, so actions that need the password load the full item first.
   const withEntry = (id: string, run: (entry: Entry) => Promise<void> | void) => async () => {
@@ -303,7 +294,7 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
       onFocus={() => setFocusId(e.id)}
       aria-current={selectedId === e.id ? 'true' : undefined}
       aria-pressed={inSelection ? checked.has(e.id) : undefined}
-      data-menu-open={menu?.entry.id === e.id || undefined}
+      data-menu-open={menu?.target.id === e.id || undefined}
       onClick={(ev) => onRowClick(ev, e)}
       onContextMenu={(ev) => openMenu(ev, e)}
     >
@@ -339,8 +330,8 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
             <Menu
               label="New item type"
               heading="Create"
-              trigger={(p) => (
-                <button type="button" className="btn btn-primary btn-sm split-toggle" aria-label="Choose item type" {...p}>
+              trigger={(
+                <button type="button" className="btn btn-primary btn-sm split-toggle" aria-label="Choose item type">
                   <ChevronDown size={15} />
                 </button>
               )}
@@ -379,8 +370,8 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
           <Menu
             label="Sort items"
             heading="Sort by"
-            trigger={(p) => (
-              <IconButton label={sort === 'name' ? 'Sorted by name' : 'Sorted by recently edited'} {...p}>
+            trigger={(
+              <IconButton label={sort === 'name' ? 'Sorted by name' : 'Sorted by recently edited'}>
                 {sort === 'name' ? <ArrowDownAZ size={16} /> : <Clock3 size={16} />}
               </IconButton>
             )}
@@ -447,8 +438,8 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
               label="Move to category"
               heading="Move to"
               align="end"
-              trigger={(p) => (
-                <IconButton label="Move to category" disabled={!chosen.length || busy} {...p}>
+              trigger={(
+                <IconButton label="Move to category" disabled={!chosen.length || busy}>
                   <Folder size={16} />
                 </IconButton>
               )}
@@ -466,7 +457,7 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
           </IconButton>
         </div>
       )}
-      <ContextMenu at={menu} items={menu ? menuItems(menu.entry) : []} label={menu ? `Actions for ${menu.entry.title}` : 'Actions'} onClose={closeMenu} returnTo={menu?.row} />
+      <ContextMenu at={menu} items={menu ? menuItems(menu.target) : []} label={menu ? `Actions for ${menu.target.title}` : 'Actions'} onClose={closeMenu} returnTo={menu?.row} />
     </section>
   );
 });

@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { api, LOCK_EVENT, REFRESH_EVENT } from './api.ts';
 import type { ReactNode } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { Toast as BaseToast } from '@base-ui/react/toast';
 import { CircleAlert, CircleCheck, Trash2 } from 'lucide-react';
 import { copyText } from './clipboard.ts';
-import { smooth } from './motion.ts';
 import { DEFAULT_SETTINGS } from '../shared/types.ts';
-import type { Settings } from '../shared/types.ts';
+import type { Settings, SettingsPatch } from '../shared/types.ts';
 import { Button, Dialog } from './components/ui.tsx';
 
 // ------------------------------------------------------------------ toasts
@@ -16,14 +15,7 @@ interface ToastAction {
   run: () => void;
 }
 
-interface Toast {
-  id: number;
-  text: string;
-  tone: 'info' | 'error';
-  action?: ToastAction;
-}
-
-type Push = (text: string, tone?: Toast['tone'], action?: ToastAction) => void;
+type Push = (text: string, tone?: 'info' | 'error', action?: ToastAction) => void;
 const ToastCtx = createContext<Push>(() => {});
 
 /** "Undo" for a move to Recently deleted: puts the items back and refreshes the lists. */
@@ -39,62 +31,47 @@ export function undoDelete(ids: string[], toast: Push): ToastAction {
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const nextId = useRef(1);
+  return (
+    <BaseToast.Provider limit={3}>
+      <ToastRegion>{children}</ToastRegion>
+    </BaseToast.Provider>
+  );
+}
+
+function ToastRegion({ children }: { children: ReactNode }) {
+  const { add, close, toasts } = BaseToast.useToastManager();
   const push = useCallback<Push>((text, tone = 'info', action) => {
     if (!text) return;
-    const id = nextId.current++;
-    setToasts((t) => [...t.slice(-2), { id, text, tone, action }]);
-    // Long enough to read and, with an action, to reach it.
-    window.setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 8000 : tone === 'error' ? 6000 : 3000);
-  }, []);
-  const dismiss = (id: number) => setToasts((t) => t.filter((x) => x.id !== id));
-  // Toasts can name items ("Moved GitHub to Recently deleted"): gone the moment Keys locks.
+    const id = add({
+      title: text,
+      type: tone,
+      priority: tone === 'error' ? 'high' : 'low',
+      timeout: action ? 8000 : tone === 'error' ? 6000 : 3000,
+      actionProps: action ? { children: action.label, onClick: () => { close(id); action.run(); } } : undefined,
+    });
+  }, [add, close]);
+
+  // Toast messages can contain item names. Clear them when the vault locks.
   useEffect(() => {
-    const clear = () => setToasts([]);
+    const clear = () => close();
     window.addEventListener(LOCK_EVENT, clear);
     return () => window.removeEventListener(LOCK_EVENT, clear);
-  }, []);
+  }, [close]);
+
   return (
     <ToastCtx.Provider value={push}>
       {children}
-      {/* Errors are announced right away (role=alert); confirmations politely. Once each. */}
-      <div className="visually-hidden" role="alert">
-        {toasts.filter((t) => t.tone === 'error').at(-1)?.text}
-      </div>
-      <div className="visually-hidden" role="status">
-        {toasts.filter((t) => t.tone === 'info').at(-1)?.text}
-      </div>
-      <div className="toasts">
-        <AnimatePresence initial={false}>
-          {toasts.map((t) => (
-            <motion.div
-              key={t.id}
-              layout="position"
-              className={`toast toast-${t.tone}`}
-              initial={{ opacity: 0, x: 24, scale: 0.98 }}
-              animate={{ opacity: 1, x: 0, scale: 1 }}
-              exit={{ opacity: 0, x: 24, transition: { duration: 0.14 } }}
-              transition={smooth}
-            >
-              {t.tone === 'error' ? <CircleAlert size={16} /> : <CircleCheck size={16} />}
-              <span>{t.text}</span>
-              {t.action && (
-                <button
-                  type="button"
-                  className="toast-action"
-                  onClick={() => {
-                    dismiss(t.id);
-                    t.action!.run();
-                  }}
-                >
-                  {t.action.label}
-                </button>
-              )}
-            </motion.div>
+      <BaseToast.Portal>
+        <BaseToast.Viewport className="toasts" aria-label="Notifications">
+          {[...toasts].reverse().map((toast) => (
+            <BaseToast.Root key={toast.id} toast={toast} className={`toast toast-${toast.type}`}>
+              {toast.type === 'error' ? <CircleAlert size={16} aria-hidden="true" /> : <CircleCheck size={16} aria-hidden="true" />}
+              <BaseToast.Title render={<span />} />
+              {toast.actionProps && <BaseToast.Action className="toast-action" />}
+            </BaseToast.Root>
           ))}
-        </AnimatePresence>
-      </div>
+        </BaseToast.Viewport>
+      </BaseToast.Portal>
     </ToastCtx.Provider>
   );
 }
@@ -172,7 +149,7 @@ export const useConfirm = () => useContext(ConfirmCtx);
 
 interface SettingsValue {
   settings: Settings;
-  updateSettings: (patch: Partial<Settings>) => Promise<void>;
+  updateSettings: (patch: SettingsPatch) => Promise<void>;
 }
 
 const SettingsCtx = createContext<SettingsValue>({ settings: DEFAULT_SETTINGS, updateSettings: async () => {} });

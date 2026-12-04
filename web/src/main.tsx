@@ -1,4 +1,5 @@
 import { StrictMode } from 'react';
+import { Tooltip } from '@base-ui/react/tooltip';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/inter/index.css';
 import '@fontsource-variable/geist-mono/index.css';
@@ -7,7 +8,9 @@ import { App } from './App.tsx';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Tooltip.Provider delay={450}>
+      <App />
+    </Tooltip.Provider>
   </StrictMode>,
 );
 

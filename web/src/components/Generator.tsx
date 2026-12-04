@@ -15,7 +15,7 @@ import {
 import type { GeneratorMode, GeneratorOptions } from '../../shared/generator.ts';
 import { useCopy, useSettings } from '../context.tsx';
 import { fade } from '../motion.ts';
-import { Button, CopyButton, IconButton, radioKeys, radioTabIndex, Segmented, StrengthMeter, Switch, useStrength } from './ui.tsx';
+import { Button, CopyButton, IconButton, RadioGroup, RadioOption, Segmented, StrengthMeter, Switch, ToggleButton, useStrength } from './ui.tsx';
 
 const SETS: { key: 'lowercase' | 'uppercase' | 'digits' | 'symbols'; label: string; sample: string }[] = [
   { key: 'lowercase', label: 'Lowercase', sample: 'abc' },
@@ -197,21 +197,20 @@ export function Generator({ compact, onUse, onCopied }: { compact?: boolean; onU
               {SETS.map((s) => {
                 const on = opts[s.key];
                 return (
-                  <button
+                  <ToggleButton
                     key={s.key}
-                    type="button"
                     className="set-chip"
-                    aria-pressed={on}
+                    pressed={on}
                     disabled={on && enabledSets === 1}
                     title={on && enabledSets === 1 ? 'At least one set is needed' : undefined}
-                    onClick={() => set(s.key, !on)}
+                    onPressedChange={(pressed) => set(s.key, pressed)}
                   >
                     <span className="set-check" aria-hidden="true">
                       {on && <Check size={12} strokeWidth={3} />}
                     </span>
                     <span className="set-label">{s.label}</span>
                     <span className="set-sample">{s.sample}</span>
-                  </button>
+                  </ToggleButton>
                 );
               })}
             </div>
@@ -224,23 +223,19 @@ export function Generator({ compact, onUse, onCopied }: { compact?: boolean; onU
             <SliderRow id={`gen-words-${idp}`} label="Words" value={opts.words} min={MIN_WORDS} max={MAX_WORDS} onChange={(v) => set('words', v)} />
             <div className="gen-field">
               <div className="setting-label">Between words</div>
-              <div className="sep-chips" role="radiogroup" aria-label="Word separator" onKeyDown={radioKeys(SEPARATORS, opts.separator, (v) => set('separator', v))}>
+              <RadioGroup<string> className="sep-chips" aria-label="Word separator" value={opts.separator} onValueChange={(value) => set('separator', value)}>
                 {SEPARATORS.map((s) => (
-                  <button
+                  <RadioOption
                     key={s || 'none'}
-                    type="button"
-                    role="radio"
-                    aria-checked={opts.separator === s}
-                    tabIndex={radioTabIndex(SEPARATORS, opts.separator, s)}
+                    value={s}
                     aria-label={SEPARATOR_LABELS[s]}
                     title={SEPARATOR_LABELS[s]}
                     className="sep-chip"
-                    onClick={() => set('separator', s)}
                   >
                     <span className="sep-glyph">{s === ' ' ? '␣' : s === '' ? 'None' : s}</span>
-                  </button>
+                  </RadioOption>
                 ))}
-              </div>
+              </RadioGroup>
             </div>
             <SwitchRow label="Capitalise words" checked={opts.capitalize} onChange={(v) => set('capitalize', v)} />
             <SwitchRow label="Add a number" desc="Puts one digit after a random word" checked={opts.includeNumber} onChange={(v) => set('includeNumber', v)} />

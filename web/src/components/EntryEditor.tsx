@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 const IconChooser = lazy(() => import('./IconChooser.tsx'));
 import type { CSSProperties, FormEvent, KeyboardEvent, MutableRefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { Menu as BaseMenu } from '@base-ui/react/menu';
 import { Eye, EyeOff, Globe, ImageUp, Pencil, Plus, Shapes, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../api.ts';
 import { useConfirm, useSettings, useToast } from '../context.tsx';
@@ -15,7 +16,7 @@ import type { Category, CustomField, Entry, EntryInput, EntryType, CategoryColor
 import { FIELD_LABELS, hostname, modKey, TYPE_LABELS } from '../util.ts';
 import { Generator } from './Generator.tsx';
 import { Select } from './Select.tsx';
-import { Button, Dialog, Field, IconButton, Kbd, Menu, Monogram, Segmented, Spinner, StrengthMeter, useStrength } from './ui.tsx';
+import { Button, Dialog, Field, IconButton, Input, Kbd, Menu, Monogram, Segmented, Spinner, StrengthMeter, useStrength } from './ui.tsx';
 import type { MenuItem } from './ui.tsx';
 
 export interface EditorState {
@@ -90,41 +91,45 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
         label="Item icon"
         align="start"
         items={items}
-        footer={(close) => (
-          <div className="menu-colors" role="radiogroup" aria-label="Letter colour">
-            {/* 13 colours plus "no colour" in the last spot keeps the grid at 2 × 7. */}
-            {(Object.keys(CATEGORY_COLORS) as CategoryColor[]).filter((c) => c !== 'rose').map((c) => (
-              <button
-                key={c}
-                type="button"
-                role="radio"
-                aria-checked={icon === `tint:${c}`}
-                aria-label={c}
-                title={c[0]!.toUpperCase() + c.slice(1)}
-                className="menu-swatch"
-                style={{ '--swatch': CATEGORY_COLORS[c] } as CSSProperties}
-                onClick={() => {
-                  onChange(`tint:${c}`);
-                  close();
-                }}
-              />
-            ))}
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!icon.startsWith('tint:')}
+        footer={
+          <BaseMenu.RadioGroup
+            className="menu-colors"
+            aria-label="Letter colour"
+            value={icon.startsWith('tint:') ? icon : 'none'}
+            onValueChange={(color: string) => onChange(color)}
+          >
+            {/* Thirteen colours and the reset fill two rows. */}
+            {(Object.keys(CATEGORY_COLORS) as CategoryColor[]).filter((c) => c !== 'rose').map((c) => {
+              const label = c[0]!.toUpperCase() + c.slice(1);
+              return (
+                <BaseMenu.RadioItem
+                  key={c}
+                  render={<button type="button" />}
+                  nativeButton
+                  closeOnClick
+                  value={`tint:${c}`}
+                  label={label}
+                  aria-label={label}
+                  title={label}
+                  className="menu-swatch"
+                  style={{ '--swatch': CATEGORY_COLORS[c] } as CSSProperties}
+                />
+              );
+            })}
+            <BaseMenu.RadioItem
+              render={<button type="button" />}
+              nativeButton
+              closeOnClick
+              value="none"
+              label="No colour"
               aria-label="No colour"
               title="No colour"
               className="menu-swatch menu-swatch-none"
-              onClick={() => {
-                if (icon.startsWith('tint:')) onChange('none');
-                close();
-              }}
             />
-          </div>
-        )}
-        trigger={(props) => (
-          <button type="button" className="icon-picker-btn" aria-label={icon && icon !== 'none' ? 'Change icon' : 'Add icon'} disabled={busy} {...props}>
+          </BaseMenu.RadioGroup>
+        }
+        trigger={(
+          <button type="button" className="icon-picker-btn" aria-label={icon && icon !== 'none' ? 'Change icon' : 'Add icon'} disabled={busy}>
             <Monogram title={title || '?'} type={type} size="lg" icon={icon} />
             <span className="icon-picker-badge">{busy ? <Spinner size={11} /> : <Pencil size={11} />}</span>
           </button>
@@ -368,7 +373,7 @@ function EditorForm({
             <IconPicker icon={form.icon || previewIcon} title={form.title} type={form.type} url={form.url} onChange={(icon) => set('icon', icon)} />
           )}
           <Field label="Name" htmlFor={fid('title')}>
-            <input
+            <Input
               id={fid('title')}
               className="input input-lg"
               required
@@ -398,7 +403,7 @@ function EditorForm({
           {form.type !== 'note' && (
             <div className="field-pair">
               <Field label={labels.username} htmlFor={fid('username')}>
-                <input
+                <Input
                   id={fid('username')}
                   className="input"
                   autoComplete="off"
@@ -410,7 +415,7 @@ function EditorForm({
                 />
               </Field>
               <Field label={labels.url} htmlFor={fid('url')}>
-                <input id={fid('url')} className="input" inputMode="url" autoComplete="off" spellCheck={false} placeholder="example.com" value={form.url} onChange={(e) => set('url', e.target.value)} />
+                <Input id={fid('url')} className="input" inputMode="url" autoComplete="off" spellCheck={false} placeholder="example.com" value={form.url} onChange={(e) => set('url', e.target.value)} />
               </Field>
             </div>
           )}
@@ -472,10 +477,10 @@ function EditorForm({
               (from an import, say), so those are never hidden or lost. */}
           {(form.type === 'note' || state.entry?.notes) && (
             <Field label={labels.notes} htmlFor={fid('notes')}>
-              <textarea
+              <Input
+                render={<textarea rows={form.type === 'note' ? 10 : 4} />}
                 id={fid('notes')}
                 className="input"
-                rows={form.type === 'note' ? 10 : 4}
                 placeholder="Write anything. It’s encrypted like everything else."
                 value={form.notes}
                 onChange={(e) => set('notes', e.target.value)}

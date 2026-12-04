@@ -1,12 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import type { KeyboardEvent, ReactNode } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useMemo, useState } from 'react';
+import type { ReactNode } from 'react';
+import { Autocomplete } from '@base-ui/react/autocomplete';
 import { CornerDownLeft, Lock, Search, SlidersHorizontal, ShieldCheck, Sparkles } from 'lucide-react';
-import { dialog, fade } from '../motion.ts';
 import type { EntrySummary, EntryType } from '../../shared/types.ts';
 import { hostname, TYPE_LABELS } from '../util.ts';
+import { useSettings } from '../context.tsx';
 import { TYPE_ICONS } from './Sidebar.tsx';
-import { Kbd, Monogram } from './ui.tsx';
+import { Dialog, Kbd, Monogram } from './ui.tsx';
 
 export interface PaletteActions {
   openItem: (id: string) => void;
@@ -45,20 +45,10 @@ export function CommandPalette({
   actions: PaletteActions;
 }) {
   const [query, setQuery] = useState('');
-  const [active, setActive] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-  const returnFocus = useRef<HTMLElement | null>(null);
+  const { settings: { hideIcons } } = useSettings();
 
   useEffect(() => {
-    if (open) {
-      returnFocus.current = document.activeElement as HTMLElement | null;
-      setQuery('');
-      setActive(0);
-      requestAnimationFrame(() => input.current?.focus());
-    } else {
-      returnFocus.current?.focus?.();
-    }
+    if (open) setQuery('');
   }, [open]);
 
   const results = useMemo<Result[]>(() => {
@@ -87,116 +77,79 @@ export function CommandPalette({
         group: 'Items' as const,
         label: e.title,
         sub: e.username || hostname(e.url) || TYPE_LABELS[e.type].one,
-        icon: <Monogram title={e.title} type={e.type} size="sm" icon={e.icon} />,
+        icon: hideIcons[e.type] ? null : <Monogram title={e.title} type={e.type} size="sm" icon={e.icon} />,
         run: () => actions.openItem(e.id),
       }));
     const cmds = q ? commands.filter((c) => score(c.label, q) > 0) : commands;
     return [...items, ...cmds];
-  }, [open, query, entries, actions]);
-
-  useEffect(() => setActive(0), [query]);
-  useEffect(() => {
-    listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
-  }, [active]);
-
-  const run = (r: Result | undefined) => {
-    if (!r) return;
-    onClose();
-    r.run();
-  };
-
-  const onKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      onClose();
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setActive((a) => Math.min(results.length - 1, a + 1));
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setActive((a) => Math.max(0, a - 1));
-    } else if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      run(results[active]);
-    } else if (e.key === 'Tab') {
-      e.preventDefault();
-    }
-  };
-
-  let lastGroup = '';
+  }, [open, query, entries, actions, hideIcons]);
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div className="palette-layer" {...fade}>
-          <div className="dialog-overlay" onClick={onClose} />
-          <motion.div
-            className="palette"
-            role="dialog"
-            aria-modal="true"
-            aria-label="Search and commands"
-            onKeyDown={onKeyDown}
-            {...dialog}
-          >
-            <div className="palette-search">
-              <Search size={17} aria-hidden="true" />
-              <input
-                ref={input}
-                className="palette-input"
-                aria-label="Search items and commands"
-                placeholder="Search items or type a command"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                role="combobox"
-                aria-expanded="true"
-                aria-controls="palette-list"
-                aria-activedescendant={results[active] ? `pal-${results[active].id}` : undefined}
-                spellCheck={false}
-                autoComplete="off"
-              />
-              <Kbd>Esc</Kbd>
-            </div>
-            <div className="palette-list" id="palette-list" role="listbox" ref={listRef}>
-              {results.length === 0 && <p className="palette-empty">No items or commands match “{query}”.</p>}
-              {results.map((r, i) => {
-                const header = r.group !== lastGroup ? r.group : null;
-                lastGroup = r.group;
-                return (
-                  <div key={r.id}>
-                    {header && <div className="palette-group">{header === 'Items' && !query ? 'Recent' : header}</div>}
-                    <button
-                      type="button"
-                      id={`pal-${r.id}`}
-                      role="option"
-                      aria-selected={i === active}
-                      data-index={i}
-                      className="palette-row"
-                      onMouseMove={() => i !== active && setActive(i)}
-                      onClick={() => run(r)}
-                    >
-                      <span className="palette-icon">{r.icon}</span>
-                      <span className="palette-text">
-                        <span className="palette-label">{r.label}</span>
-                        {r.sub && <span className="palette-sub">{r.sub}</span>}
-                      </span>
-                      {i === active && <CornerDownLeft size={15} className="palette-enter" aria-hidden="true" />}
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
-            <div className="palette-foot">
-              <span>
-                <Kbd>↑</Kbd>
-                <Kbd>↓</Kbd> to move
-              </span>
-              <span>
-                <Kbd>↵</Kbd> to open
-              </span>
-            </div>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+    <Dialog open={open} onClose={onClose} title="Search and commands" placement="palette" className="palette" bare>
+      <Autocomplete.Root<Result>
+        inline
+        open
+        items={results}
+        filter={null}
+        value={query}
+        onValueChange={setQuery}
+        itemToStringValue={(result) => result.label}
+        autoHighlight="always"
+        keepHighlight
+      >
+        <div className="palette-search">
+          <Search size={17} aria-hidden="true" />
+          <Autocomplete.Input
+            data-autofocus
+            className="palette-input"
+            aria-label="Search items and commands"
+            placeholder="Search items or type a command"
+            spellCheck={false}
+            autoComplete="off"
+          />
+          <button type="button" className="palette-close" onClick={onClose} aria-label="Close search">
+            <Kbd>Esc</Kbd>
+          </button>
+        </div>
+        <Autocomplete.Empty className="palette-empty">No items or commands match “{query}”.</Autocomplete.Empty>
+        <Autocomplete.List className="palette-list">
+          {(['Items', 'Actions'] as const).map((group) => {
+            const rows = results.filter((result) => result.group === group);
+            return rows.length > 0 && (
+              <Autocomplete.Group key={group}>
+                <Autocomplete.GroupLabel className="palette-group">{group === 'Items' && !query ? 'Recent' : group}</Autocomplete.GroupLabel>
+                {rows.map((result) => (
+                  <Autocomplete.Item
+                    key={result.id}
+                    value={result}
+                    className="palette-row"
+                    onClick={() => {
+                      onClose();
+                      result.run();
+                    }}
+                  >
+                    {result.icon && <span className="palette-icon" aria-hidden="true">{result.icon}</span>}
+                    <span className="palette-text">
+                      <span className="palette-label">{result.label}</span>
+                      {result.sub && <span className="palette-sub">{result.sub}</span>}
+                    </span>
+                    <CornerDownLeft size={15} className="palette-enter" aria-hidden="true" />
+                  </Autocomplete.Item>
+                ))}
+              </Autocomplete.Group>
+            );
+          })}
+        </Autocomplete.List>
+        <div className="palette-foot">
+          <span>
+            <Kbd>↑</Kbd>
+            <Kbd>↓</Kbd> to move
+          </span>
+          <span>
+            <Kbd>↵</Kbd> to open
+          </span>
+        </div>
+      </Autocomplete.Root>
+    </Dialog>
   );
 }

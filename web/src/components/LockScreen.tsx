@@ -14,7 +14,7 @@ import { Dial } from './Dial.tsx';
 import { StorageDialog } from './StorageDialog.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
 import type { DialState } from './Dial.tsx';
-import { AppMark, Button, IconButton, OtpInput, radioKeys, radioTabIndex, Segmented, StrengthMeter, useStrength } from './ui.tsx';
+import { AppMark, Button, IconButton, OtpInput, RadioGroup, RadioOption, Segmented, StrengthMeter, useStrength } from './ui.tsx';
 
 
 
@@ -515,7 +515,7 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
       <Backdrop />
       <div className="lock-overlay" />
       <div className="lock-center">
-        <motion.section ref={card} className="lock-card" role="dialog" aria-modal="true" aria-labelledby="lock-title" aria-describedby="lock-lede" {...dialog}>
+        <motion.section ref={card} className="lock-card" aria-labelledby="lock-title" aria-describedby="lock-lede" {...dialog}>
           <Dial turns={turns} state={dialState} size={176} />
           <h1 id="lock-title" className="lock-title">
             Keys is locked
@@ -559,7 +559,6 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
 }
 
 const STEPS = ['Welcome', 'Choose how to unlock', 'Create it'];
-const UNLOCK_KINDS = ['password', 'pin', 'none'] as const;
 
 /** Three segments: done ones full, the current one filling in. */
 function StepProgress({ step }: { step: number }) {
@@ -725,7 +724,7 @@ function Onboarding({
                 <h1 ref={heading} tabIndex={-1} className="onboard-title">
                   How will you unlock Keys?
                 </h1>
-                <div className="onboard-options" role="radiogroup" aria-label="Unlock with" onKeyDown={radioKeys(UNLOCK_KINDS, choice.type, (type) => onChoose({ ...choice, type }))}>
+                <RadioGroup<CredentialChoice['type']> className="onboard-options" aria-label="Unlock with" value={choice.type} onValueChange={(type) => onChoose({ ...choice, type })}>
                   {(
                     [
                       { type: 'password', icon: <Asterisk size={18} />, title: 'Password', badge: 'Strongest', tone: 'good', text: '10 or more characters. Best if you keep anything important here.' },
@@ -733,15 +732,7 @@ function Onboarding({
                       { type: 'none', icon: <LockOpen size={18} />, title: 'No password or PIN', badge: 'Unprotected', tone: 'bad', text: 'Anyone with access to Keys or a copy of this database can open it.' },
                     ] as const
                   ).map((o) => (
-                    <button
-                      key={o.type}
-                      type="button"
-                      role="radio"
-                      aria-checked={choice.type === o.type}
-                      tabIndex={radioTabIndex(UNLOCK_KINDS, choice.type, o.type)}
-                      className="onboard-option"
-                      onClick={() => onChoose({ ...choice, type: o.type })}
-                    >
+                    <RadioOption key={o.type} value={o.type} className="onboard-option">
                       <span className="tile-icon">{o.icon}</span>
                       <span className="onboard-option-text">
                         <span className="onboard-option-title">
@@ -751,9 +742,9 @@ function Onboarding({
                         <span className="onboard-option-desc">{o.text}</span>
                       </span>
                       <span className="onboard-radio" aria-hidden="true" />
-                    </button>
+                    </RadioOption>
                   ))}
-                </div>
+                </RadioGroup>
                 <AnimatePresence initial={false}>
                   {isPin && (
                     <motion.div className="collapse" {...collapse}>

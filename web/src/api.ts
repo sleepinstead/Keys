@@ -15,6 +15,7 @@ import type {
   ImportResult,
   PinStatus,
   Settings,
+  SettingsPatch,
   StrengthResult,
   TrashedEntry,
   VaultStatus,
@@ -145,7 +146,7 @@ export const api = {
   colorCategory: (catId: string, color: CategoryColor | null) => request<Category>('PUT', `/categories/${id(catId)}`, { color }),
   deleteCategory: (catId: string) => request<{ ok: true }>('DELETE', `/categories/${id(catId)}`),
 
-  updateSettings: (patch: Partial<Settings>) =>
+  updateSettings: (patch: SettingsPatch) =>
     request<{ settings: Settings; expiresAt: number }>('PUT', '/settings', patch),
   changePassword: (current: string, next: string, type: CredentialType = 'password') =>
     request<{ ok: true; credential: Credential }>('POST', '/account/change-password', { current, next, type }),

@@ -146,6 +146,7 @@ export interface Settings {
 }
 
 export type Appearance = 'system' | 'light' | 'dark';
+export type SettingsPatch = Partial<Omit<Settings, 'hideIcons'>> & { hideIcons?: Partial<Settings['hideIcons']> };
 
 export const DEFAULT_SETTINGS: Settings = {
   autoLockMinutes: 5,

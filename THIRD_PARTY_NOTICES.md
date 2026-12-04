@@ -9,6 +9,7 @@ Keys includes the following third-party work.
 | [EFF Large Wordlist](https://www.eff.org/dice) (`shared/wordlist.ts`) | Passphrase generator | CC BY 3.0 US, © Electronic Frontier Foundation |
 | [zxcvbn-ts](https://github.com/zxcvbn-ts/zxcvbn) | Password strength estimates | MIT |
 | [Lucide](https://lucide.dev) (`lucide-react`, and inline icons in the extension) | Icons | ISC |
+| [Base UI](https://base-ui.com/) (`@base-ui/react`) | Accessible web UI primitives | MIT |
 | [React](https://react.dev), [Motion](https://motion.dev), [Express](https://expressjs.com) | App framework, animation, local server | MIT |
 
 Breach checks use the [Have I Been Pwned](https://haveibeenpwned.com/Passwords) Pwned Passwords range API.
