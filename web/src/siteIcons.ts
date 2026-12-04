@@ -24,6 +24,8 @@ export function useSiteIcons(entries: EntrySummary[] | null, enabled: boolean, o
   const flushTimer = useRef<number | undefined>(undefined);
   const latest = useRef(onUpdated);
   latest.current = onUpdated;
+  const active = useRef(enabled);
+  active.current = enabled;
 
   useEffect(() => {
     stopped.current = false;
@@ -49,13 +51,17 @@ export function useSiteIcons(entries: EntrySummary[] | null, enabled: boolean, o
       latest.current(batch);
     };
     const next = () => {
-      while (!stopped.current && running.current < AT_ONCE && queue.current.length) {
+      while (active.current && !stopped.current && running.current < AT_ONCE && queue.current.length) {
         const e = queue.current.shift()!;
         running.current++;
         void (async () => {
           try {
             const icon = await normalizeIcon((await api.siteIcon(e.url)).icon);
             if (stopped.current) return;
+            if (!active.current) {
+              queue.current.unshift(e);
+              return;
+            }
             done.current.push(await api.setIcon(e.id, icon, true));
             flushTimer.current ??= window.setTimeout(flush, FLUSH_MS);
           } catch (err) {

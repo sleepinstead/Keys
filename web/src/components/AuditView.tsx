@@ -210,7 +210,7 @@ function DuplicatesDialog({ open, groups, onClose, onRemoved, onOpen }: { open: 
                         <input type="checkbox" checked={removing} disabled={last || busy} onChange={() => toggle(item.id)} aria-label={`Remove ${item.title}, edited ${timeAgo(item.updatedAt)}`} />
                         <span className="dupe-row-title">{item.title}</span>
                         <span className="dupe-row-meta">
-                          {item.extra && <span className="badge" data-tone="warn">Has its own notes</span>}
+                          {item.extra && <span className="badge" data-tone="warn">Has unique details</span>}
                           {removing ? 'Remove' : 'Keep'} · edited {timeAgo(item.updatedAt)}
                         </span>
                       </label>

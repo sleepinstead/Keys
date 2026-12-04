@@ -27,7 +27,8 @@
     "alarms",
     "offscreen",
     "scripting",
-    "clipboardWrite"
+    "clipboardWrite",
+    "clipboardRead"
   ],
   "optional_permissions": [
     "privacy"

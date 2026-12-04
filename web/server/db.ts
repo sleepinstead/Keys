@@ -21,7 +21,12 @@ export interface Row {
   updated_at: number;
   /** Entries only: when it was moved to Recently deleted, or null. */
   deleted_at?: number | null;
+  /** Entries only: saves that don't change the displayed edit date still advance this. */
+  revision?: number | null;
 }
+
+export const entryRevision = (row: Pick<Row, 'revision' | 'updated_at' | 'deleted_at'>): number =>
+  Math.max(row.revision ?? 0, row.updated_at, row.deleted_at ?? 0);
 
 const MIGRATIONS: string[] = [
   `CREATE TABLE meta (
@@ -42,10 +47,21 @@ const MIGRATIONS: string[] = [
    );`,
   // Recently deleted: an item stays (encrypted, as before) until it's deleted for good.
   `ALTER TABLE entries ADD COLUMN deleted_at INTEGER;`,
+  `ALTER TABLE entries ADD COLUMN revision INTEGER;`,
 ];
 
 export type Table = 'entries' | 'categories';
-const columns = (table: Table) => (table === 'entries' ? 'id, blob, created_at, updated_at, deleted_at' : 'id, blob, created_at, updated_at');
+const columns = (table: Table) => (table === 'entries' ? 'id, blob, created_at, updated_at, deleted_at, revision' : 'id, blob, created_at, updated_at');
+
+export function purgedIds(db: DatabaseSync): Set<string> {
+  const row = db.prepare("SELECT value FROM meta WHERE key = 'purged'").get() as { value: string } | undefined;
+  try {
+    const value: unknown = JSON.parse(row?.value ?? '[]');
+    return new Set(Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && id.length <= 64) : []);
+  } catch {
+    return new Set();
+  }
+}
 
 /** Stamped into every Keys database (PRAGMA application_id) so files can be recognised. 'KEYS'. */
 export const APP_ID = 0x4b455953;
@@ -313,12 +329,9 @@ export class Store {
 
   /** Moves an entry into or out of Recently deleted. */
   setDeleted(id: string, at: number | null): boolean {
-    // Restoring counts as a change, or merging an older copy (where it's still deleted) would trash it again.
-    const res = this.write(() =>
-      at === null
-        ? this.db.prepare('UPDATE entries SET deleted_at = NULL, updated_at = MAX(updated_at, ?) WHERE id = ?').run(Date.now(), id)
-        : this.db.prepare('UPDATE entries SET deleted_at = ? WHERE id = ?').run(at, id),
-    );
+    const res = this.write(() => this.db.prepare(
+      'UPDATE entries SET deleted_at = ?, revision = MAX(COALESCE(revision, 0) + 1, updated_at + 1, COALESCE(deleted_at, 0) + 1, ?) WHERE id = ?',
+    ).run(at, at ?? Date.now(), id));
     return Number(res.changes) > 0;
   }
 
@@ -333,22 +346,29 @@ export class Store {
     this.write(() => {
       if (table === 'entries') {
         this.db
-          .prepare('INSERT OR REPLACE INTO entries (id, blob, created_at, updated_at, deleted_at) VALUES (?, ?, ?, ?, ?)')
-          .run(row.id, row.blob, row.created_at, row.updated_at, row.deleted_at ?? null);
+          .prepare('INSERT OR REPLACE INTO entries (id, blob, created_at, updated_at, deleted_at, revision) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(row.id, row.blob, row.created_at, row.updated_at, row.deleted_at ?? null, row.revision ?? null);
       } else {
         this.db.prepare('INSERT OR REPLACE INTO categories (id, blob, created_at, updated_at) VALUES (?, ?, ?, ?)').run(row.id, row.blob, row.created_at, row.updated_at);
       }
     });
   }
 
-  update(table: Table, id: string, blob: Uint8Array, updatedAt: number): boolean {
-    const res = this.write(() => this.db.prepare(`UPDATE ${table} SET blob = ?, updated_at = ? WHERE id = ?`).run(blob, updatedAt, id));
+  update(table: Table, id: string, blob: Uint8Array, updatedAt: number, revision?: number): boolean {
+    const res = this.write(() => revision === undefined
+      ? this.db.prepare(`UPDATE ${table} SET blob = ?, updated_at = ? WHERE id = ?`).run(blob, updatedAt, id)
+      : this.db.prepare('UPDATE entries SET blob = ?, updated_at = ?, revision = ? WHERE id = ?').run(blob, updatedAt, revision, id));
     return Number(res.changes) > 0;
   }
 
   delete(table: Table, id: string): boolean {
     const res = this.write(() => this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id));
     return Number(res.changes) > 0;
+  }
+
+  rememberPurged(ids: Iterable<string>): void {
+    const list = new Set([...purgedIds(this.db), ...ids]);
+    this.setMeta('purged', JSON.stringify([...list].slice(-50_000)));
   }
 
   close(): void {

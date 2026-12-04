@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { APP_ID, configDir } from './db.ts';
-import { decrypt } from './crypto.ts';
-import { categoryAad, entryAad } from './vault.ts';
+import { APP_ID, configDir, entryRevision, purgedIds } from './db.ts';
+import { decrypt, KeyWipedError } from './crypto.ts';
+import { categoryAad, entryAad, Vault } from './vault.ts';
 import type { Row, Store, Table } from './db.ts';
 import type { OtherDevice, SyncConflict } from '../shared/types.ts';
 
@@ -151,8 +151,8 @@ export class Presence {
 // ---------------------------------------------------------------- conflict copies
 
 /** The vault a database belongs to: set once at setup, the same in every copy of it. */
-function vaultIdOf(db: DatabaseSync): string | null {
-  const row = db.prepare("SELECT value FROM meta WHERE key = 'created_at'").get() as { value: string } | undefined;
+function metaOf(db: DatabaseSync, key: string): string | null {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(key) as { value: string } | undefined;
   return row?.value ?? null;
 }
 
@@ -166,7 +166,7 @@ export function findConflicts(store: Store): SyncConflict[] {
   const base = path.basename(store.file);
   const ext = path.extname(base); // .sqlite, .db, .sqlite3, or whatever the file is called
   const stem = base.slice(0, base.length - ext.length);
-  const ours = vaultIdOf(store.db);
+  const ours = metaOf(store.db, 'created_at');
   if (!ours) return [];
   let names: string[];
   try {
@@ -184,8 +184,9 @@ export function findConflicts(store: Store): SyncConflict[] {
       const db = new DatabaseSync(file, { readOnly: true });
       try {
         const appId = (db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id;
-        if (appId !== APP_ID || vaultIdOf(db) !== ours) continue;
-        const { changes } = diff(store, db);
+        if (appId !== APP_ID || metaOf(db, 'created_at') !== ours) continue;
+        const { rows, deletions } = diff(store, db);
+        const changes = rows.length + deletions.length;
         if (changes === 0) continue; // nothing new in it: not worth asking about
         out.push({ path: file, name, modifiedAt: st.mtimeMs, changes });
       } finally {
@@ -198,68 +199,99 @@ export function findConflicts(store: Store): SyncConflict[] {
   return out.sort((a, b) => b.modifiedAt - a.modifiedAt);
 }
 
-const lastTouched = (r: Row) => Math.max(r.updated_at, r.deleted_at ?? 0);
-/** Times from a copy are trusted only up to a little past now (clocks differ slightly between computers). */
-const plausible = (r: Row) => lastTouched(r) <= Date.now() + 10 * 60_000;
-const COLUMNS: Record<Table, string> = { entries: 'id, blob, created_at, updated_at, deleted_at', categories: 'id, blob, created_at, updated_at' };
+type ChangeRow = Omit<Row, 'blob'>;
 
-/** Rows in `other` that are missing here or newer than ours. */
-function diff(store: Store, other: DatabaseSync): { rows: { table: Table; row: Row }[]; changes: number } {
-  const rows: { table: Table; row: Row }[] = [];
-  let purged = new Set<string>();
-  try {
-    const list: unknown = JSON.parse(store.getMeta('purged') ?? '[]');
-    if (Array.isArray(list)) purged = new Set(list.filter((x): x is string => typeof x === 'string'));
-  } catch {
-    /* none recorded */
-  }
+/** Only read metadata while polling. Older conflict copies may predate trash or revisions. */
+function changeRows(db: DatabaseSync, table: Table): ChangeRow[] {
+  if (table === 'categories') return db.prepare('SELECT id, created_at, updated_at FROM categories').all() as unknown as ChangeRow[];
+  const columns = new Set(db.prepare('PRAGMA table_info(entries)').all().map((c) => c.name));
+  const deleted = columns.has('deleted_at') ? 'deleted_at' : 'NULL AS deleted_at';
+  const revision = columns.has('revision') ? 'revision' : 'NULL AS revision';
+  return db.prepare(`SELECT id, created_at, updated_at, ${deleted}, ${revision} FROM entries`).all() as unknown as ChangeRow[];
+}
+
+function diff(store: Store, other: DatabaseSync) {
+  const rows: { table: Table; row: ChangeRow }[] = [];
+  const purged = purgedIds(store.db);
+  const wrapped = metaOf(store.db, 'wrapped_key');
+  // A copy from before a credential change uses a different key. Never apply its deletions.
+  const incoming = wrapped && metaOf(other, 'wrapped_key') === wrapped ? purgedIds(other) : new Set<string>();
+  const deletions = [...incoming].filter((id) => !purged.has(id));
+  const latest = Date.now() + 10 * 60_000;
   for (const table of ['categories', 'entries'] as Table[]) {
-    // One read of our own times, not a query per row (this runs on every sync check).
-    const ours = new Map((store.db.prepare(`SELECT ${COLUMNS[table]} FROM ${table}`).all() as unknown as Row[]).map((r) => [r.id, r]));
-    for (const row of other.prepare(`SELECT ${COLUMNS[table]} FROM ${table}`).all() as unknown as Row[]) {
+    const ours = new Map(changeRows(store.db, table).map((r) => [r.id, r]));
+    for (const row of changeRows(other, table)) {
       const mine = ours.get(row.id);
-      if (!mine && purged.has(row.id)) continue; // deleted for good here: the copy's older version stays gone
-      if (plausible(row) && (!mine || lastTouched(row) > lastTouched(mine))) rows.push({ table, row });
+      if (purged.has(row.id) || incoming.has(row.id)) continue;
+      if (entryRevision(row) <= latest && (!mine || entryRevision(row) > entryRevision(mine))) rows.push({ table, row });
     }
   }
-  return { rows, changes: rows.length };
+  return { rows, deletions };
 }
 
 /**
- * Merges a conflict copy into the open database (newest version of each item wins; items only in
- * the copy are added), then renames the copy to *.merged. Only paths that `findConflicts` reported are accepted.
+ * Merges the copy and archives it without replacing any previous archive.
  */
 export function mergeConflict(store: Store, file: string, key: Buffer): { merged: number; skipped: number } {
   const known = findConflicts(store).find((c) => c.path === file);
   if (!known) throw new Error('That copy is no longer there, or has nothing new');
+  const original = fs.statSync(file);
+  const stillOriginal = () => {
+    const current = fs.statSync(file);
+    return current.dev === original.dev && current.ino === original.ino && current.size === original.size && current.mtimeMs === original.mtimeMs;
+  };
   const db = new DatabaseSync(file, { readOnly: true });
   let merged = 0;
   let skipped = 0;
   try {
-    // Only rows that really are this vault's: each must decrypt with our key under its own id.
-    // A damaged or planted row is left out rather than making the vault unreadable.
-    const { rows } = diff(store, db);
-    const good = rows.filter(({ table, row }) => {
-      try {
-        decrypt(key, row.blob, table === 'entries' ? entryAad(row.id) : categoryAad(row.id)).fill(0);
-        return true;
-      } catch {
-        return false;
+    db.exec('BEGIN');
+    store.transaction(() => {
+      if (key.every((byte) => byte === 0)) throw new KeyWipedError();
+      const appId = (db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id;
+      if (appId !== APP_ID || metaOf(db, 'created_at') !== metaOf(store.db, 'created_at')) {
+        throw new Error('That copy no longer belongs to this vault');
+      }
+      const { rows, deletions } = diff(store, db);
+      for (const { table, row } of rows) {
+        const data = db.prepare(`SELECT blob FROM ${table} WHERE id = ?`).get(row.id) as { blob: Uint8Array };
+        try {
+          decrypt(key, data.blob, table === 'entries' ? entryAad(row.id) : categoryAad(row.id)).fill(0);
+        } catch {
+          skipped++;
+          continue;
+        }
+        store.putRaw(table, { ...row, blob: data.blob });
+        merged++;
+      }
+      if (deletions.length) {
+        const folders = new Set<string>();
+        for (const id of deletions) {
+          store.delete('entries', id);
+          if (store.delete('categories', id)) folders.add(id);
+        }
+        if (folders.size) {
+          const vault = new Vault(store);
+          for (const entry of vault.listEntries(key)) {
+            if (entry.categoryId && folders.has(entry.categoryId)) vault.patchEntryData(key, entry.id, { categoryId: null }, undefined, true);
+          }
+        }
+        store.rememberPurged(deletions);
+        merged += deletions.length;
       }
     });
-    store.transaction(() => {
-      for (const { table, row } of good) store.putRaw(table, row);
-    });
-    merged = good.length;
-    skipped = rows.length - good.length;
   } finally {
     db.close();
   }
-  // Kept, renamed so it isn't offered again: it might be someone's own backup.
+  // Publish a separate archive before removing the input. Exclusive copy also works on drives
+  // without hard links, and leaves the original in place if the archive can't be saved.
   try {
-    fs.renameSync(file, `${file}.merged`);
+    if (!stillOriginal()) return { merged, skipped };
+    const suffix = skipped ? 'needs-review' : 'merged';
+    const archive = `${file}.${crypto.randomUUID()}.${suffix}`;
+    fs.copyFileSync(file, archive, fs.constants.COPYFILE_EXCL);
+    if (stillOriginal()) fs.unlinkSync(file);
   } catch {
-    /* left in place; it has nothing new now, so it isn't offered again */
+    /* original kept */
   }
   return { merged, skipped };
 }

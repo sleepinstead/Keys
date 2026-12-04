@@ -53,6 +53,7 @@ test('a restored item stays restored when an older copy (where it was deleted) i
   fs.copyFileSync(path.join(d, 'Keys.sqlite'), path.join(d, 'Keys (1).sqlite'));
   const copy = new Store(path.join(d, 'Keys (1).sqlite'));
   new Vault(copy).createEntry(key, sanitizeEntryInput({ type: 'note', title: 'Other device', notes: 'x' }));
+  copy.db.exec('ALTER TABLE entries DROP COLUMN revision; PRAGMA user_version = 2');
   copy.close();
   await new Promise((r) => setTimeout(r, 5));
 
@@ -64,6 +65,42 @@ test('a restored item stays restored when an older copy (where it was deleted) i
   assert.deepEqual(v.listTrash(k), []);
   assert.equal(v.listEntries(k).length, 2);
   reopened.close();
+});
+
+test('conflict merges apply a purge and a favorite edit and preserve existing archives', async () => {
+  const d = dir();
+  const file = path.join(d, 'Keys.sqlite');
+  const copyFile = path.join(d, 'Keys conflict.sqlite');
+  const main = new Store(file);
+  const vault = new Vault(main);
+  try {
+    const key = await vault.setup(MASTER);
+    const input = sanitizeEntryInput({ type: 'login', title: 'Fixture', password: 'fixture password' });
+    const deleted = vault.createEntry(key, input);
+    const starred = vault.createEntry(key, input);
+    main.copyTo(copyFile);
+    const copy = new Store(copyFile);
+    try {
+      const other = new Vault(copy);
+      other.deleteEntry(deleted.id);
+      other.purgeEntries([deleted.id]);
+      other.updateEntry(key, starred.id, { ...input, favorite: true });
+    } finally {
+      copy.close();
+    }
+    fs.writeFileSync(`${copyFile}.merged`, 'previous archive');
+    assert.equal(findConflicts(main)[0]?.changes, 2);
+    assert.deepEqual(mergeConflict(main, copyFile, key), { merged: 2, skipped: 0 });
+    assert.equal(main.get('entries', deleted.id), null);
+    assert.equal(vault.getEntry(key, starred.id).favorite, true);
+    assert.equal(vault.getEntry(key, starred.id).updatedAt, starred.updatedAt);
+    assert.equal(fs.readFileSync(`${copyFile}.merged`, 'utf8'), 'previous archive');
+    assert.ok(fs.readdirSync(d).some((name) => name.startsWith('Keys conflict.sqlite.') && name !== 'Keys conflict.sqlite.merged' && name.endsWith('.merged')));
+    assert.equal(fs.existsSync(copyFile), false);
+  } finally {
+    main.close();
+    fs.rmSync(d, { recursive: true, force: true });
+  }
 });
 
 test('CSV keeps values that start with an apostrophe, and leaves other apps’ values alone', async () => {

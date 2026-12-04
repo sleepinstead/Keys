@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Store } from './db.ts';
+import { entryRevision, Store } from './db.ts';
 import type { Row } from './db.ts';
 import {
   decrypt,
@@ -47,6 +47,7 @@ export const MIN_MASTER_LENGTH = 10;
 const DEFAULT_CATEGORIES = ['Personal', 'Work', 'Finance', 'Social', 'Development'];
 
 export interface EntryExtras {
+  id?: string;
   createdAt?: number;
   passwordUpdatedAt?: number;
   history?: EntryData['history'];
@@ -311,7 +312,7 @@ export class Vault {
   private readEntry(key: Buffer, row: Row): Entry {
     const data = decryptJson<EntryData>(key, row.blob, entryAad(row.id));
     // Items saved before icons existed have no icon field.
-    return { ...data, icon: data.icon ?? '', id: row.id, createdAt: row.created_at, updatedAt: row.updated_at };
+    return { ...data, icon: data.icon ?? '', id: row.id, createdAt: row.created_at, updatedAt: row.updated_at, revision: entryRevision(row) };
   }
 
   /** Live items only: anything in Recently deleted is left out everywhere except the bin itself. */
@@ -368,23 +369,8 @@ export class Vault {
         if (!this.store.get('entries', id)?.deleted_at) throw new HttpError(404, 'That item isn’t in Recently deleted');
         this.store.delete('entries', id);
       }
-      this.rememberPurged(ids);
+      this.store.rememberPurged(ids);
     });
-  }
-
-  /** Ids removed for good, so merging an older copy of the file can't bring them back. Same meta key as the desktop app. */
-  purgedIds(): Set<string> {
-    try {
-      const list: unknown = JSON.parse(this.store.getMeta('purged') ?? '[]');
-      return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
-    } catch {
-      return new Set();
-    }
-  }
-
-  private rememberPurged(ids: string[]): void {
-    const list = [...this.purgedIds(), ...ids].slice(-50_000);
-    this.store.setMeta('purged', JSON.stringify(list));
   }
 
   getEntry(key: Buffer, id: string): Entry {
@@ -399,7 +385,7 @@ export class Vault {
   }
 
   createEntry(key: Buffer, input: EntryInput, extras: EntryExtras = {}): Entry {
-    const id = randomId();
+    const id = extras.id ?? randomId();
     const now = Date.now();
     const data: EntryData = {
       ...input,
@@ -415,7 +401,7 @@ export class Vault {
       created_at: createdAt,
       updated_at: now,
     });
-    return { ...data, id, createdAt, updatedAt: now };
+    return { ...data, id, createdAt, updatedAt: now, revision: now };
   }
 
   updateEntry(key: Buffer, id: string, input: EntryInput): Entry {
@@ -437,24 +423,25 @@ export class Vault {
     };
     // Starring or filing an item isn't editing it: "Last edited" and the Recent order stay put.
     const strip = ({ favorite: _f, categoryId: _c, ...rest }: EntryData) => JSON.stringify(rest);
-    const { id: _id, createdAt: _cr, updatedAt: _up, ...before } = existing;
+    const { id: _id, createdAt: _cr, updatedAt: _up, revision: _rv, ...before } = existing;
     const updatedAt = strip(before) === strip(data) ? existing.updatedAt : now;
-    this.store.update('entries', id, encryptJson(key, data, entryAad(id)), updatedAt);
-    return { ...data, id, createdAt: existing.createdAt, updatedAt };
+    const revision = Math.max(now, existing.revision + 1);
+    this.store.update('entries', id, encryptJson(key, data, entryAad(id)), updatedAt, revision);
+    return { ...data, id, createdAt: existing.createdAt, updatedAt, revision };
   }
 
   /** Internal update that doesn't count as a user edit (e.g. caching breach results). */
-  patchEntryData(key: Buffer, id: string, patch: Partial<EntryData>, onlyIf?: (current: EntryData) => boolean): void {
+  patchEntryData(key: Buffer, id: string, patch: Partial<EntryData>, onlyIf?: (current: EntryData) => boolean, userChange = false): void {
     const row = this.store.get('entries', id);
     if (!row) return;
-    const { id: _id, createdAt: _c, updatedAt: _u, ...data } = this.readEntry(key, row);
+    const { id: _id, createdAt: _c, updatedAt: _u, revision, ...data } = this.readEntry(key, row);
     if (onlyIf && !onlyIf(data)) return;
-    this.store.update('entries', id, encryptJson(key, { ...data, ...patch }, entryAad(id)), row.updated_at);
+    this.store.update('entries', id, encryptJson(key, { ...data, ...patch }, entryAad(id)), row.updated_at, userChange ? Math.max(Date.now(), revision + 1) : undefined);
   }
 
   clearHistory(key: Buffer, id: string): Entry {
     this.getEntry(key, id);
-    this.patchEntryData(key, id, { history: [] });
+    this.patchEntryData(key, id, { history: [] }, undefined, true);
     return this.getEntry(key, id);
   }
 
@@ -467,15 +454,15 @@ export class Vault {
 
   // ---------------------------------------------------------- categories
 
-  private insertCategory(key: Buffer, name: string, createdAt = Date.now()): Category {
+  insertCategory(key: Buffer, name: string, createdAt = Date.now(), color: CategoryColor | null = null): Category {
     const id = randomId();
     this.store.insert('categories', {
       id,
-      blob: encryptJson(key, { name, color: null }, categoryAad(id)),
+      blob: encryptJson(key, { name, color }, categoryAad(id)),
       created_at: createdAt,
       updated_at: createdAt,
     });
-    return { id, name, color: null, createdAt };
+    return { id, name, color, createdAt };
   }
 
   listCategories(key: Buffer): Category[] {
@@ -497,12 +484,6 @@ export class Vault {
     return this.insertCategory(key, name);
   }
 
-  findOrCreateCategory(key: Buffer, name: string): { category: Category; created: boolean } {
-    const existing = this.listCategories(key).find((c) => c.name.toLowerCase() === name.toLowerCase());
-    if (existing) return { category: existing, created: false };
-    return { category: this.insertCategory(key, name), created: true };
-  }
-
   /** Renames and/or recolours a category; fields left undefined keep their value. */
   updateCategory(key: Buffer, id: string, patch: { name?: string; color?: CategoryColor | null }): Category {
     const current = this.listCategories(key).find((c) => c.id === id);
@@ -519,9 +500,9 @@ export class Vault {
   deleteCategory(key: Buffer, id: string): void {
     this.store.transaction(() => {
       if (!this.store.delete('categories', id)) throw new HttpError(404, 'Category not found');
-      this.rememberPurged([id]);
+      this.store.rememberPurged([id]);
       for (const entry of this.listEntries(key)) {
-        if (entry.categoryId === id) this.patchEntryData(key, entry.id, { categoryId: null });
+        if (entry.categoryId === id) this.patchEntryData(key, entry.id, { categoryId: null }, undefined, true);
       }
     });
   }

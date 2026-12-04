@@ -399,11 +399,17 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     const key = keyFor(req);
     // The editor says which version it started from, so a save never silently undoes a change
     // that arrived meanwhile (from another computer, or the browser extension).
-    const base = req.body?.baseUpdatedAt;
-    if (typeof base === 'number' && vault.getEntry(key, req.params.id).updatedAt !== base) {
-      throw new HttpError(409, 'This item changed elsewhere after you opened it. Close it and open it again to see the latest, then make your change.', 'CHANGED');
-    }
-    res.json(vault.updateEntry(key, req.params.id, sanitizeEntryInput(req.body)));
+    const input = sanitizeEntryInput(req.body);
+    const entry = vault.store.transaction(() => {
+      const current = vault.getEntry(key, req.params.id);
+      const revision = req.body?.baseRevision;
+      const base = req.body?.baseUpdatedAt;
+      if (typeof revision === 'number' ? current.revision !== revision : typeof base === 'number' && current.updatedAt !== base) {
+        throw new HttpError(409, 'This item changed elsewhere after you opened it. Close it and open it again to see the latest, then make your change.', 'CHANGED');
+      }
+      return vault.updateEntry(key, req.params.id, input);
+    });
+    res.json(entry);
   });
 
   api.delete('/entries/:id', (req, res) => {
@@ -486,7 +492,8 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     const icon = sanitizeEntryInput({ type: 'login', title: 'x', icon: req.body?.icon }).icon;
     vault.getEntry(key, req.params.id);
     // The background website-icon fetch only fills a missing icon, never one the person chose meanwhile.
-    vault.patchEntryData(key, req.params.id, { icon }, req.body?.onlyIfEmpty === true ? (d) => !d.icon : undefined);
+    const automatic = req.body?.onlyIfEmpty === true;
+    vault.patchEntryData(key, req.params.id, { icon }, automatic ? (d) => !d.icon : undefined, !automatic);
     res.json(vault.getEntry(key, req.params.id));
   });
 

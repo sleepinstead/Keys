@@ -144,9 +144,7 @@ function TrashSummary({ items }: { items: TrashedEntry[] }) {
   );
 }
 
-export function TrashView({ onChanged, credential: initialCredential }: { onChanged: () => void; credential: Credential }) {
-  // Known up front (no wording change after load); refreshed in case it was changed in Settings.
-  const [credential, setCredential] = useState<Credential>(initialCredential);
+export function TrashView({ onChanged, credential }: { onChanged: () => void; credential: Credential }) {
   const { settings } = useSettings();
   const toast = useToast();
   const [items, setItems] = useState<TrashedEntry[] | null>(null);
@@ -167,7 +165,6 @@ export function TrashView({ onChanged, credential: initialCredential }: { onChan
       .catch((e) => setError(errorMessage(e)));
   useEffect(() => {
     void load();
-    void api.status().then((s) => setCredential(s.credential), () => {});
     // A spinner only if loading is actually slow; otherwise the page simply appears.
     const t = window.setTimeout(() => setSlow(true), 300);
     return () => window.clearTimeout(t);

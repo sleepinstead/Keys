@@ -60,24 +60,34 @@ export function buildAuditReport(entries: Entry[], settings: Settings, now = Dat
     for (const id of ids) reuseOf.set(id, ids.length);
   }
 
-  // Exact copies: same site (or title, without one), username and password.
+  // Group possible copies. Only suggest removal when the full URL and username also match.
   const copies = new Map<string, Entry[]>();
   for (const e of logins) {
     const site = hostOf(e.url) || e.title.trim().toLowerCase();
     const key = crypto.createHash('sha256').update(JSON.stringify([site, e.username.trim().toLowerCase(), e.password])).digest('base64');
-    copies.set(key, [...(copies.get(key) ?? []), e]);
+    const group = copies.get(key) ?? [];
+    group.push(e);
+    copies.set(key, group);
   }
-  const extras = (e: Entry) => JSON.stringify([e.notes.trim(), e.codes.trim(), e.customFields.map((f) => [f.label, f.value])]);
+  const extras = (e: Entry) => JSON.stringify([e.notes, e.codes, e.customFields.map((f) => [f.label, f.value, f.hidden])]);
   const duplicateGroups: DuplicateGroup[] = [...copies.values()]
     .filter((group) => group.length > 1)
     .map((group) => {
       const sorted = [...group].sort((a, b) => b.updatedAt - a.updatedAt);
-      const kept = extras(sorted[0]!);
-      const empty = extras({ ...sorted[0]!, notes: '', codes: '', customFields: [] });
+      const first = sorted[0]!;
+      const kept = extras(first);
+      const empty = extras({ ...first, notes: '', codes: '', customFields: [] });
+      const retainedHistory = new Set((first.history ?? []).map((h) => JSON.stringify([h.password, h.changedAt])));
       return {
         username: sorted[0]!.username,
         site: hostOf(sorted[0]!.url) || sorted[0]!.title,
-        items: sorted.map((e, i) => ({ id: e.id, title: e.title, updatedAt: e.updatedAt, extra: i > 0 && extras(e) !== kept && extras(e) !== empty })),
+        items: sorted.map((e, i) => ({
+          id: e.id,
+          title: e.title,
+          updatedAt: e.updatedAt,
+          extra: i > 0 && (e.url !== first.url || e.username !== first.username || (extras(e) !== kept && extras(e) !== empty) ||
+            (e.history ?? []).some((h) => !retainedHistory.has(JSON.stringify([h.password, h.changedAt])))),
+        })),
       };
     })
     .sort((a, b) => b.items.length - a.items.length || a.site.localeCompare(b.site));
@@ -186,13 +196,19 @@ export async function checkBreaches(
   }
   const results = new Map<string, number>();
   const queue = [...byPrefix.entries()];
+  let failure: { error: unknown } | undefined;
   const worker = async () => {
-    for (let next = queue.shift(); next; next = queue.shift()) {
-      const [prefix, list] = next;
-      const range = parseRange(await fetcher(prefix));
-      for (const { id, suffix } of list) results.set(id, range.get(suffix) ?? 0);
+    while (!failure && queue.length) {
+      const [prefix, list] = queue.shift()!;
+      try {
+        const range = parseRange(await fetcher(prefix));
+        for (const { id, suffix } of list) results.set(id, range.get(suffix) ?? 0);
+      } catch (error) {
+        failure ??= { error };
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(concurrency, queue.length) }, worker));
+  if (failure) throw failure.error;
   return results;
 }

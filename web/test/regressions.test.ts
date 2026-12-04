@@ -142,21 +142,26 @@ test('erasing needs a session and the password, then leaves an empty database', 
   }
 });
 
-test('exact copies of a login are grouped, newest kept, and copies with their own notes are flagged', async () => {
+test('duplicate cleanup keeps unique notes, password history and different account details', async () => {
   const { buildAuditReport } = await import('../server/audit.ts');
   const { DEFAULT_SETTINGS } = await import('../shared/types.ts');
   const base = { type: 'login', title: 'GitHub', username: 'me@x.com', password: 'Correct-Horse-1', url: 'https://github.com', notes: '', codes: '', customFields: [], categoryId: null, favorite: false, icon: '', passwordUpdatedAt: 0, history: [], breach: null, createdAt: 0 };
   const entries = [
     { ...base, id: 'old', updatedAt: 1 },
-    { ...base, id: 'new', updatedAt: 3, url: 'www.github.com/login', username: 'ME@x.com ' },
+    { ...base, id: 'new', updatedAt: 6 },
+    { ...base, id: 'different-url', updatedAt: 5, url: 'www.github.com/login' },
+    { ...base, id: 'different-user', updatedAt: 4, username: 'ME@x.com' },
+    { ...base, id: 'history', updatedAt: 3, history: [{ password: 'test-only-previous-password', changedAt: 1 }] },
     { ...base, id: 'notes', updatedAt: 2, notes: 'backup email: other@x.com' },
     { ...base, id: 'other-site', updatedAt: 4, url: 'gitlab.com' }, // same password, different site: reused, not a copy
   ] as any[];
   const r = buildAuditReport(entries, DEFAULT_SETTINGS);
   assert.equal(r.duplicateGroups.length, 1);
-  assert.deepEqual(r.duplicateGroups[0]!.items.map((i) => [i.id, i.extra]), [['new', false], ['notes', true], ['old', false]]);
-  assert.equal(r.totals.duplicates, 2);
-  assert.equal(r.totals.reused, 4);
+  assert.deepEqual(r.duplicateGroups[0]!.items.map((i) => [i.id, i.extra]), [
+    ['new', false], ['different-url', true], ['different-user', true], ['history', true], ['notes', true], ['old', false],
+  ]);
+  assert.equal(r.totals.duplicates, 5);
+  assert.equal(r.totals.reused, 7);
 });
 
 test('bulk delete needs a session and removes all or nothing', async () => {

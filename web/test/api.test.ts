@@ -82,6 +82,13 @@ test('full vault lifecycle', async () => {
   });
   assert.equal(r.status, 201);
   const id = r.body.id;
+  const opened = r.body;
+  assert.equal((await call('POST', '/entries/update', { ids: [id], favorite: true })).status, 200);
+  r = await call('GET', `/entries/${id}`);
+  assert.equal(r.body.updatedAt, opened.updatedAt);
+  assert.ok(r.body.revision > opened.revision);
+  assert.equal((await call('PUT', `/entries/${id}`, { ...opened, title: 'Stale edit', baseRevision: opened.revision })).status, 409);
+  assert.equal(r.body.favorite, true);
 
   // Folder colours: set, kept across a rename, cleared, and only known colours accepted.
   let c = await call('PUT', `/categories/${cats[0].id}`, { color: 'blue' });

@@ -97,6 +97,7 @@ const entry = (id: string, password: string, extra: Partial<Entry> = {}): Entry 
   breach: null,
   createdAt: Date.now(),
   updatedAt: Date.now(),
+  revision: Date.now(),
   ...extra,
 });
 
@@ -145,6 +146,24 @@ test('breach check only sends 5-char SHA-1 prefixes and ignores padding', async 
   assert.equal(res.get('3'), 4242);
   assert.equal(res.get('2'), 0);
   assert.equal(parseRange('ABC:1\nDEF:0').get('DEF'), 0);
+});
+
+test('a failed breach run waits for active lookups and stops taking new work', async () => {
+  const held = Promise.withResolvers<string>();
+  const inputs = Array.from({ length: 8 }, (_, i) => ({ id: String(i), password: `fixture-${i}` }));
+  let started = 0;
+  let finished = false;
+  const run = checkBreaches(inputs, async () => {
+    if (++started === 1) throw new Error('lookup failed');
+    return held.promise;
+  }, 2);
+  const rejected = assert.rejects(run.finally(() => { finished = true; }), /lookup failed/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(started, 2);
+  assert.equal(finished, false);
+  held.resolve('');
+  await rejected;
+  assert.equal(started, 2);
 });
 
 test('CSV parser handles quotes, commas, newlines and BOM', () => {

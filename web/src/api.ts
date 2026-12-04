@@ -129,8 +129,7 @@ export const api = {
   entries: () => request<EntrySummary[]>('GET', '/entries'),
   entry: (entryId: string) => request<Entry>('GET', `/entries/${id(entryId)}`),
   createEntry: (input: EntryInput) => request<Entry>('POST', '/entries', input),
-  /** `baseUpdatedAt`: the version the editor started from; a newer one on the server gives 409 CHANGED. */
-  updateEntry: (entryId: string, input: EntryInput, baseUpdatedAt?: number) => request<Entry>('PUT', `/entries/${id(entryId)}`, { ...input, baseUpdatedAt }),
+  updateEntry: (entryId: string, input: EntryInput, baseRevision: number) => request<Entry>('PUT', `/entries/${id(entryId)}`, { ...input, baseRevision }),
   updateEntries: (ids: string[], patch: { favorite?: boolean; categoryId?: string | null }) => request<{ updated: number }>('POST', '/entries/update', { ids, ...patch }),
   trash: () => request<TrashedEntry[]>('GET', '/trash'),
   restoreTrash: (ids: string[]) => request<{ restored: number }>('POST', '/trash/restore', { ids }),

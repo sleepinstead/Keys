@@ -189,7 +189,13 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
   }, [toast]);
   const loadCategories = useCallback(async () => {
     try {
-      setCategories(await api.categories());
+      const list = await api.categories();
+      setCategories(list);
+      setView((current) => {
+        if (current.kind !== 'items' || current.filter.kind !== 'category') return current;
+        const { categoryId } = current.filter;
+        return list.some((category) => category.id === categoryId) ? current : { kind: 'items', filter: { kind: 'all' } };
+      });
     } catch (err) {
       toast(errorMessage(err), 'error');
     }

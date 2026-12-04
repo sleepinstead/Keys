@@ -189,7 +189,7 @@ export function useCopy() {
     async (text: string, what: string, secret = true): Promise<boolean> => {
       try {
         await copyText(text, secret ? seconds : 0);
-        toast(secret && seconds > 0 ? `Copied ${what}. Clears in ${seconds}s` : `Copied ${what}`);
+        toast(secret && seconds > 0 ? `Copied ${what}. Auto-clear in ${seconds}s if clipboard access is available.` : `Copied ${what}`);
         return true;
       } catch {
         toast('Couldn’t copy. Click inside Keys and try again.', 'error');

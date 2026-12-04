@@ -1,36 +1,52 @@
-// Copies secrets and wipes them from the clipboard after a delay. Browsers only allow clearing
-// while the page has focus, so a missed wipe happens the next time it's focused.
-// Nothing is sent anywhere: the copy happens right away, inside the click that asked for it.
+// Clipboard clearing is best-effort. Never overwrite text that replaced our copy.
 
 let timer: number | undefined;
-let pendingWipe = false;
+let pending: Promise<string> | null = null;
+let copySequence = 0;
 
-async function wipe(): Promise<void> {
+async function digest(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function wipe(expected: Promise<string>): Promise<void> {
+  if (pending !== expected) return;
+  if (!document.hasFocus()) {
+    window.addEventListener('focus', () => void wipe(expected), { once: true });
+    return;
+  }
   try {
-    await navigator.clipboard.writeText('');
-    pendingWipe = false;
+    const current = await navigator.clipboard.readText();
+    if (await digest(current) === await expected && pending === expected) {
+      await navigator.clipboard.writeText('');
+    }
   } catch {
-    pendingWipe = true;
-    window.addEventListener('focus', () => void (pendingWipe && wipe()), { once: true });
+    // Clipboard access can be denied or unavailable.
+  } finally {
+    if (pending === expected) pending = null;
   }
 }
 
 export async function copyText(text: string, clearAfterSeconds: number): Promise<void> {
-  window.clearTimeout(timer);
-  pendingWipe = false;
-  timer = undefined;
+  const sequence = ++copySequence;
   await navigator.clipboard.writeText(text);
+  if (sequence !== copySequence) return;
+  window.clearTimeout(timer);
+  timer = undefined;
+  pending = null;
   if (clearAfterSeconds <= 0) return;
+  const expected = digest(text).catch(() => '');
+  pending = expected;
   timer = window.setTimeout(() => {
-    timer = undefined; // done: locking later shouldn't wipe whatever the user copies next
-    void wipe();
+    timer = undefined;
+    void wipe(expected);
   }, clearAfterSeconds * 1000);
 }
 
-/** Called on lock: wipe now if a secret might still be on the clipboard. */
+/** Called on lock. */
 export function clearClipboardNow(): void {
-  if (timer === undefined && !pendingWipe) return;
+  if (!pending) return;
   window.clearTimeout(timer);
   timer = undefined;
-  void wipe();
+  void wipe(pending);
 }

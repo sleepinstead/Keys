@@ -205,8 +205,10 @@ function CodeBlocks({ value, onChange }: { value: string; onChange: (v: string) 
               value={code}
               onChange={(e) => update(codes.map((c, j) => (j === i ? e.target.value : c)))}
               onPaste={(e) => {
-                const parts = e.clipboardData.getData('text').split(/[\s,]+/).filter(Boolean);
-                if (parts.length < 2) return;
+                const pasted = e.clipboardData.getData('text');
+                if (!/[\r\n]/.test(pasted)) return;
+                const parts = pasted.split(/\r\n|\r|\n/).map((line) => line.trim()).filter(Boolean);
+                if (!parts.length) return;
                 e.preventDefault();
                 const next = [...codes.slice(0, i), ...(code ? [code] : []), ...parts, ...codes.slice(i + 1)];
                 update(next);
@@ -311,7 +313,7 @@ function EditorForm({
         // Secure notes have no extra fields: a new note doesn't keep ones hidden by switching its kind.
         customFields: drop && t === 'note' ? [] : form.customFields.filter((f) => f.label.trim() || f.value),
       };
-      onSaved(entry ? await api.updateEntry(entry.id, cleaned, entry.updatedAt) : await api.createEntry(cleaned));
+      onSaved(entry ? await api.updateEntry(entry.id, cleaned, entry.revision) : await api.createEntry(cleaned));
     } catch (err) {
       setError(errorMessage(err));
       setSaving(false);

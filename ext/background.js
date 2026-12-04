@@ -118,7 +118,11 @@ async function keys(path, { method = 'GET', body, sensitive = false } = {}) {
 /** What the popup and pages need to know before showing anything. */
 async function state() {
   const { token, server } = await settings();
-  const { pairing } = await chrome.storage.session.get('pairing');
+  const unpaired = async () => {
+    const { pairing, pairingExpired = false } = await chrome.storage.session.get(['pairing', 'pairingExpired']);
+    const live = pairing && pairing.expiresAt > Date.now() ? pairing : null;
+    return { state: 'unpaired', server, pairing: live, expired: !live && (pairingExpired || Boolean(pairing)) };
+  };
   if (!token) {
     // Still reachable, and new enough? Tells "not running" apart from "not connected yet".
     try {
@@ -127,16 +131,14 @@ async function state() {
       if (e.code === 'OFFLINE') return { state: 'offline', server };
       if (e.code === 'OUTDATED') return { state: 'error', server, error: e.message };
     }
-    const live = pairing && pairing.expiresAt > Date.now() ? pairing : null;
-    const { pairingExpired = false } = await chrome.storage.session.get('pairingExpired');
-    return { state: 'unpaired', server, pairing: live, expired: !live && (pairingExpired || Boolean(pairing)) };
+    return unpaired();
   }
   try {
     const status = await keys('/status');
     return { state: status.unlocked ? 'unlocked' : 'locked', server, ...status };
   } catch (e) {
     if (e.code === 'OFFLINE') return { state: 'offline', server };
-    if (e.code === 'NOT_PAIRED') return { state: 'unpaired', server, pairing: null };
+    if (e.code === 'NOT_PAIRED') return unpaired();
     return { state: 'error', server, error: e.message };
   }
 }
@@ -166,14 +168,8 @@ async function pollPairing() {
   return { status: res.status };
 }
 
-/** Opens Keys: the Mac app's window if that's what's running, otherwise a tab (reused if open). */
+/** Opens Keys, reusing its tab if one is open. */
 async function openApp(hash = '') {
-  try {
-    const shown = await keys('/show', { method: 'POST', body: { hash } });
-    if (shown?.shown) return;
-  } catch {
-    /* Keys in the browser (or an older version): open a tab */
-  }
   let appUrl;
   try {
     appUrl = (await state()).appUrl;
@@ -210,18 +206,29 @@ async function fillTab(tabId, id) {
 }
 
 /** Copied passwords are wiped after Keys' own delay (at least 30 seconds, the browser's limit). */
-async function scheduleClipboardClear(seconds) {
-  if (!seconds) return;
-  await chrome.alarms.create(CLEAR_ALARM, { when: Date.now() + Math.max(30, seconds) * 1000 });
+async function scheduleClipboardClear(seconds, digest) {
+  await chrome.alarms.clear(CLEAR_ALARM);
+  if (!(seconds > 0) || typeof digest !== 'string' || !/^[A-Za-z0-9+/]{43}=$/.test(digest)) {
+    await chrome.storage.session.remove(CLEAR_ALARM);
+    return { scheduled: false };
+  }
+  const when = Date.now() + Math.max(30, seconds) * 1000;
+  await chrome.storage.session.set({ [CLEAR_ALARM]: { when, digest } });
+  await chrome.alarms.create(CLEAR_ALARM, { when });
+  return { scheduled: true };
 }
 
 chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (alarm.name !== CLEAR_ALARM) return;
-  if (!(await chrome.offscreen.hasDocument())) {
+  const { [CLEAR_ALARM]: pending } = await chrome.storage.session.get(CLEAR_ALARM);
+  if (!pending || pending.when !== alarm.scheduledTime) return;
+  await chrome.storage.session.remove(CLEAR_ALARM);
+  const documents = await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'], documentUrls: [chrome.runtime.getURL('offscreen.html')] });
+  if (!documents.length) {
     await chrome.offscreen.createDocument({ url: 'offscreen.html', reasons: ['CLIPBOARD'], justification: 'Clear a copied password' });
   }
   try {
-    await chrome.runtime.sendMessage({ type: 'keys:clear-clipboard', target: 'offscreen' });
+    await chrome.runtime.sendMessage({ type: 'keys:clear-clipboard', target: 'offscreen', digest: pending.digest });
   } finally {
     await chrome.offscreen.closeDocument().catch(() => {});
   }
@@ -259,6 +266,22 @@ async function pendingFor(tabId, url) {
 /** Checks still running, per tab: a page that loads mid-check waits for it instead of missing the prompt. */
 const checking = new Map();
 const captures = new Map(); // tab → recent capture times
+
+/** Keep a tab's captures and replies in order even if its page reloads mid-request. */
+async function saveTask(tabId, run) {
+  const next = (checking.get(tabId) ?? Promise.resolve()).catch(() => {}).then(run);
+  checking.set(tabId, next);
+  try {
+    return await next;
+  } finally {
+    if (checking.get(tabId) === next) checking.delete(tabId);
+  }
+}
+
+const pagePath = (url) => {
+  const parsed = new URL(url);
+  return parsed.origin + parsed.pathname;
+};
 
 /** Whether to ask on this site: the "Ask to save" switch, and sites the person said never to ask about. */
 async function mayOffer(url) {
@@ -305,51 +328,49 @@ async function fromPage(msg, sender) {
       const recent = (captures.get(tabId) ?? []).filter((t) => now - t < 60_000);
       if (recent.length >= 5) return { offer: null };
       captures.set(tabId, [...recent, now]);
-      const run = (async () => {
+      return saveTask(tabId, async () => {
+        await chrome.storage.session.remove(`pending:${tabId}`);
         let check;
         try {
           check = await keys('/save/check', { method: 'POST', body: { url: sender.url, username, password }, sensitive: true });
         } catch (e) {
           // Locked (auto-lock is common): still ask; saving tells the person to unlock first.
-          if (e.code !== 'LOCKED') return null; // offline or not connected: stay quiet
+          if (e.code !== 'LOCKED') return { offer: null }; // offline or not connected: stay quiet
           check = { status: 'new', title: null };
         }
-        if (check.status === 'same') {
-          await chrome.storage.session.remove(`pending:${tabId}`);
-          return null;
-        }
-        const offer = { status: check.status, title: check.title, username, host: hostOf(sender.url), expiresAt: Date.now() + PENDING_MS };
+        if (check.status === 'same') return { offer: null };
+        const offer = { id: crypto.randomUUID(), status: check.status, title: check.title, username, host: hostOf(sender.url), expiresAt: Date.now() + PENDING_MS };
         await chrome.storage.session.set({ [`pending:${tabId}`]: { url: sender.url, username, password, at: Date.now(), offer } });
-        return offer;
-      })();
-      checking.set(tabId, run);
-      try {
-        return { offer: await run };
-      } finally {
-        if (checking.get(tabId) === run) checking.delete(tabId);
-      }
+        return { offer };
+      });
     }
     case 'keys:page-pending': {
-      await checking.get(sender.tab.id);
-      const p = await pendingFor(sender.tab.id, sender.url);
-      return { offer: p?.offer ?? null };
+      return saveTask(sender.tab.id, async () => {
+        const p = await pendingFor(sender.tab.id, sender.url);
+        return { offer: p?.offer.id ? p.offer : null, samePage: !!p && pagePath(p.url) === pagePath(sender.url) };
+      });
     }
     case 'keys:page-save': {
-      const p = await pendingFor(sender.tab.id, sender.url);
-      if (!p) throw new KeysError('This question timed out. Sign in again to save.', 'NOTHING');
-      // Only forgotten once it's saved: if Keys is locked, the person can unlock and press Save again.
-      const saved = await keys('/save', { method: 'POST', body: { url: p.url, username: p.username, password: p.password }, sensitive: true });
-      await chrome.storage.session.remove(`pending:${sender.tab.id}`);
-      return saved;
+      return saveTask(sender.tab.id, async () => {
+        const p = await pendingFor(sender.tab.id, sender.url);
+        if (!p || !msg.offerId || p.offer.id !== msg.offerId) throw new KeysError('This save prompt is no longer current. Sign in again to save.', 'NOTHING');
+        // If Keys is locked, the person can unlock and press Save again.
+        const saved = await keys('/save', { method: 'POST', body: { url: p.url, username: p.username, password: p.password }, sensitive: true });
+        await chrome.storage.session.remove(`pending:${sender.tab.id}`);
+        return saved;
+      });
     }
     case 'keys:page-dismiss': {
-      const p = await pendingFor(sender.tab.id, sender.url);
-      await chrome.storage.session.remove(`pending:${sender.tab.id}`);
-      if (msg.never) {
-        const { neverSave = [] } = await chrome.storage.local.get('neverSave');
-        await chrome.storage.local.set({ neverSave: [...new Set([...neverSave, hostOf(p?.url ?? sender.url)])].slice(-500) });
-      }
-      return { ok: true };
+      return saveTask(sender.tab.id, async () => {
+        const p = await pendingFor(sender.tab.id, sender.url);
+        if (!p || !msg.offerId || p.offer.id !== msg.offerId) return { ok: true };
+        await chrome.storage.session.remove(`pending:${sender.tab.id}`);
+        if (msg.never) {
+          const { neverSave = [] } = await chrome.storage.local.get('neverSave');
+          await chrome.storage.local.set({ neverSave: [...new Set([...neverSave, hostOf(p.url)])].slice(-500) });
+        }
+        return { ok: true };
+      });
     }
     case 'keys:open-popup':
       try {
@@ -386,7 +407,7 @@ async function fromPopup(msg) {
     case 'keys:secret':
       return keys('/secret', { method: 'POST', body: { id: msg.id } });
     case 'keys:copied':
-      return scheduleClipboardClear(msg.seconds);
+      return scheduleClipboardClear(msg.seconds, msg.digest);
     case 'keys:open-app':
       await openApp(msg.hash ?? '');
       return { ok: true };
@@ -448,7 +469,10 @@ chrome.alarms.onAlarm.addListener((alarm) => alarm.name === SWEEP_ALARM && void 
 void sweepPending();
 
 // A closed tab's pending login goes with it.
-chrome.tabs.onRemoved.addListener((tabId) => void chrome.storage.session.remove([`pending:${tabId}`, `user:${tabId}`]));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  captures.delete(tabId);
+  void saveTask(tabId, () => chrome.storage.session.remove([`pending:${tabId}`, `user:${tabId}`])).catch(() => {});
+});
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.target === 'offscreen' || sender.id !== chrome.runtime.id) return false;

@@ -462,6 +462,7 @@
     const fingerprint = `${username}\n${pass.value}`;
     if (fingerprint === lastCaptured) return;
     lastCaptured = fingerprint;
+    if (saveHost) closeSave(true);
     const startPath = location.origin + location.pathname; // "?error=1" or a #hash on the same page isn't a success
     void ask({ type: 'keys:page-captured', username, password: pass.value }).then((res) => {
       if (!res?.ok || !res.result.offer) return;
@@ -653,7 +654,7 @@
       });
     const dismiss = (neverAgain) => {
       closeSave();
-      void ask({ type: 'keys:page-dismiss', never: neverAgain });
+      void ask({ type: 'keys:page-dismiss', offerId: offer.id, never: neverAgain });
     };
     trusted(x, () => dismiss(false));
     trusted(later, () => dismiss(false));
@@ -661,7 +662,7 @@
     trusted(save, async () => {
       error.textContent = '';
       busy(true);
-      const res = await ask({ type: 'keys:page-save' });
+      const res = await ask({ type: 'keys:page-save', offerId: offer.id });
       if (saveHost !== hostEl) return;
       if (!res?.ok) {
         busy(false);
@@ -807,7 +808,15 @@
     true,
   );
   // After a sign-in the page usually changes: the new page shows the question still waiting for this tab.
-  void ask({ type: 'keys:page-pending' }).then((res) => res?.ok && res.result.offer && showSave(res.result.offer));
+  void ask({ type: 'keys:page-pending' }).then((res) => {
+    const offer = res?.ok && res.result.offer;
+    if (!offer) return;
+    if (res.result.samePage && inputsIn(document).some((input) => typeOf(input) === 'password')) {
+      void ask({ type: 'keys:page-dismiss', offerId: offer.id });
+      return;
+    }
+    showSave(offer);
+  });
 
   // A field focused before this script loaded (autofocus) gets the menu on the person's first click or ↓ in it.
 

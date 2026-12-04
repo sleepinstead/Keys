@@ -352,14 +352,14 @@ function SharingSection({ sync, onMerged }: { sync: SyncStatus | null; onMerged:
   async function merge(c: SyncConflict) {
     const ok = await confirm({
       title: 'Merge this copy?',
-      body: `${c.name} has ${plural(c.changes, 'item')} that ${c.changes === 1 ? 'is' : 'are'} new or newer than here. ${c.changes === 1 ? 'It’s' : 'They’re'} merged in (the newest version of each item wins), then the copy is removed.`,
+      body: `${c.name} has ${plural(c.changes, 'change')}. Merging applies newer items and permanent deletions from the copy. Keys saves the copy as an archive.`,
       confirmLabel: 'Merge',
     });
     if (!ok) return;
     setBusy(c.path);
     try {
       const { merged, skipped } = await api.mergeConflict(c.path);
-      toast(`Merged ${plural(merged, 'item')} from the other copy${skipped ? `. ${plural(skipped, 'damaged item')} left out` : ''}`);
+      toast(`Merged ${plural(merged, 'change')} from the other copy${skipped ? `. ${plural(skipped, 'unreadable item')} left in the copy for review.` : ''}`);
       await onMerged();
     } catch (err) {
       toast(errorMessage(err), 'error');
@@ -1349,7 +1349,7 @@ function BackupSection({ credential, onImported }: { credential: Credential; onI
         open={open === 'import'}
         onClose={() => setOpen(null)}
         title="Import passwords"
-        description="Keys backups, Bitwarden JSON, or CSV from Chrome, Firefox, Safari, 1Password, LastPass and Bitwarden. Items you already have are skipped."
+        description="Import a Keys backup, Bitwarden JSON, or a CSV. Bitwarden import supports logins and secure notes, uses the first website, and stores two-factor keys in hidden fields."
         bare
       >
         <ImportForm key={`i${session}`} onImported={onImported} onDone={() => setOpen(null)} />
@@ -1512,6 +1512,7 @@ function ImportForm({ onImported, onDone }: { onImported: () => Promise<void>; o
       const content = await file.text();
       const res = await api.importVault(content, password || undefined);
       toast(`Imported ${plural(res.imported, 'item')} from ${res.source}` + (res.skipped ? `, skipped ${res.skipped}` : ''));
+      if (res.unsupported) toast(`${plural(res.unsupported, 'Bitwarden item')} left out. Keys imports logins and secure notes from Bitwarden.`, 'error');
       await onImported();
       onDone();
     } catch (err) {

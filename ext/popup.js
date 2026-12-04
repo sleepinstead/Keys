@@ -330,11 +330,17 @@ function loginRow(login, { canFill, tab, clearSeconds }) {
   const copy = async (what) => {
     try {
       // The list already has the username: only a password is fetched from Keys.
-      await navigator.clipboard.writeText(what === 'password' ? (await ask('keys:secret', { id: login.id })).password : login.username);
       if (what === 'password') {
-        await ask('keys:copied', { seconds: clearSeconds });
-        toast(clearSeconds ? `Copied password. Clears in ${Math.max(30, clearSeconds)}s` : 'Copied password');
-      } else toast('Copied username');
+        const { password } = await ask('keys:secret', { id: login.id });
+        const bytes = clearSeconds > 0 ? await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password)) : null;
+        const digest = bytes ? btoa(String.fromCharCode(...new Uint8Array(bytes))) : null;
+        await navigator.clipboard.writeText(password);
+        const scheduled = await ask('keys:copied', { seconds: clearSeconds, digest }).catch(() => null);
+        toast(scheduled?.scheduled ? `Copied password. Auto-clear in ${Math.max(30, clearSeconds)}s.` : 'Copied password');
+      } else {
+        await navigator.clipboard.writeText(login.username);
+        toast('Copied username');
+      }
     } catch (err) {
       toast(err.message, true);
     }

@@ -57,6 +57,7 @@ export interface Entry extends EntryData {
   id: string;
   createdAt: number;
   updatedAt: number;
+  revision: number;
 }
 
 /** Fields the client may send when creating or updating an entry. */
@@ -275,7 +276,7 @@ export interface DuplicateGroup {
   username: string;
   site: string;
   /** Newest first; the first is the suggested one to keep. */
-  items: { id: string; title: string; updatedAt: number; /** Has notes, codes or fields the newest copy doesn't. */ extra: boolean }[];
+  items: { id: string; title: string; updatedAt: number; /** Has details or password history the newest copy doesn't. */ extra: boolean }[];
 }
 
 export type ExportFormat = 'encrypted' | 'json' | 'csv';
@@ -291,6 +292,7 @@ export interface ImportResult {
   skipped: number;
   categoriesCreated: number;
   source: string;
+  unsupported?: number;
 }
 
 export interface ApiError {

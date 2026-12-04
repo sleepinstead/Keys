@@ -167,7 +167,7 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
     }
     // Chrome always names the extension on POSTs: a token replayed from elsewhere (curl, malware
     // holding a copied token) without an Origin can't unlock, save or read secrets.
-    if (req.method === 'POST' && !origin && req.path !== '/show') {
+    if (req.method === 'POST' && !origin) {
       res.status(403).json({ error: 'Request blocked', code: 'FORBIDDEN' });
       return;
     }

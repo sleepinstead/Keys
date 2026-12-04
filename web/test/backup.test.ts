@@ -110,6 +110,47 @@ test('CSV keeps literal quotes inside unquoted fields and checks the last column
   assert.throws(() => parseCsv(Array(201).fill('x').join(',')), /too many columns/i);
 });
 
+test('native backups preserve distinct records with the same body and keep folder colors', async () => {
+  const a = await fresh();
+  const b = await fresh();
+  try {
+    const folder = a.vault.createCategory(a.key, 'Fixtures');
+    a.vault.updateCategory(a.key, folder.id, { color: 'blue' });
+    const input = sanitizeEntryInput({ type: 'login', title: 'Example', password: 'fixture current password' });
+    const first = a.vault.createEntry(a.key, input, { history: [{ password: 'previous fixture 1', changedAt: 1 }] });
+    const second = a.vault.createEntry(a.key, { ...input, categoryId: folder.id }, { history: [{ password: 'previous fixture 2', changedAt: 2 }] });
+    const password = 'fixture backup file password';
+    const file = await exportVault(a.vault, a.key, 'encrypted', password);
+    assert.equal((await importVault(b.vault, () => b.key, file.content, password)).imported, 2);
+    const restored = b.vault.listCategories(b.key).find((c) => c.name === 'Fixtures')!;
+    assert.equal(restored.color, 'blue');
+    assert.deepEqual(b.vault.getEntry(b.key, first.id).history, first.history);
+    assert.equal(b.vault.getEntry(b.key, second.id).categoryId, restored.id);
+    assert.deepEqual(b.vault.getEntry(b.key, second.id).history, second.history);
+    assert.equal((await importVault(b.vault, () => b.key, file.content, password)).skipped, 2);
+  } finally {
+    a.store.close();
+    b.store.close();
+  }
+});
+
+test('Bitwarden imports two-factor keys into hidden fields and reports unsupported items', async () => {
+  const { vault, store, key } = await fresh();
+  try {
+    const file = JSON.stringify({ items: [
+      { type: 1, name: 'Example', login: { password: 'fixture password', totp: 'fixture key' } },
+      { type: 3, name: 'Unsupported card' },
+    ] });
+    const result = await importVault(vault, () => key, file);
+    assert.equal(result.imported, 1);
+    assert.equal(result.unsupported, 1);
+    const [{ label, value, hidden }] = vault.listEntries(key)[0]!.customFields as [{ label: string; value: string; hidden: boolean }];
+    assert.deepEqual({ label, value, hidden }, { label: 'Two-factor key', value: 'fixture key', hidden: true });
+  } finally {
+    store.close();
+  }
+});
+
 test('malformed and encrypted Bitwarden files return readable import errors', async () => {
   const { vault, store, key } = await fresh();
   try {

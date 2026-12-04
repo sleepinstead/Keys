@@ -1,8 +1,9 @@
 import { decryptJson, deriveKey, DecryptionError, encryptJson, isValidKdf, newKdfParams } from './crypto.ts';
 import { HttpError, sanitizeEntryInput } from './validate.ts';
+import { purgedIds } from './db.ts';
 import type { Vault } from './vault.ts';
-import { ENTRY_TYPES } from '../shared/types.ts';
-import type { CustomField, EntryInput, EntryType, ExportFormat, ExportResult, ImportResult } from '../shared/types.ts';
+import { CATEGORY_COLORS, ENTRY_TYPES } from '../shared/types.ts';
+import type { CategoryColor, CustomField, EntryInput, EntryType, ExportFormat, ExportResult, ImportResult } from '../shared/types.ts';
 
 // Kept from the app's original name: it is bound into every encrypted export, so changing it
 // would make older backups unreadable.
@@ -10,6 +11,7 @@ const EXPORT_AAD = 'vaultx:export:v1';
 
 /** Entry shape used in exports: categories by name so files are portable. */
 interface PortableEntry {
+  id?: string;
   type: EntryType;
   title: string;
   username: string;
@@ -30,6 +32,7 @@ interface PortableEntry {
 
 interface PortableVault {
   categories: string[];
+  categoryColors?: Record<string, CategoryColor | null>;
   /** Each distinct icon once (version 2 files); entries point here with `iconRef`. */
   icons?: string[];
   entries: PortableEntry[];
@@ -54,7 +57,7 @@ function shareIcons(data: PortableVault): PortableVault {
     }
     return { ...e, iconRef: ref };
   });
-  return { categories: data.categories, icons, entries };
+  return { ...data, icons, entries };
 }
 
 /** The icon an imported entry should get, from either file version. */
@@ -72,7 +75,9 @@ function snapshot(vault: Vault, key: Buffer, types: readonly EntryType[] = ENTRY
   const names = new Map(categories.map((c) => [c.id, c.name]));
   return {
     categories: categories.map((c) => c.name),
+    categoryColors: Object.fromEntries(categories.map((c) => [c.name, c.color])),
     entries: vault.listEntries(key).filter((e) => types.includes(e.type)).map((e) => ({
+      id: e.id,
       type: e.type,
       title: e.title,
       username: e.username,
@@ -153,7 +158,7 @@ export function toCsv(rows: string[][]): string {
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
-const COLUMN_ALIASES: Record<keyof Omit<PortableEntry, 'icon' | 'iconRef' | 'customFields' | 'createdAt' | 'passwordUpdatedAt' | 'history'>, string[]> = {
+const COLUMN_ALIASES: Record<keyof Omit<PortableEntry, 'id' | 'icon' | 'iconRef' | 'customFields' | 'createdAt' | 'passwordUpdatedAt' | 'history'>, string[]> = {
   type: ['type'],
   title: ['title', 'name', 'account', 'site name', 'item name'],
   url: ['url', 'login_uri', 'website', 'uri', 'web site', 'login url', 'site'],
@@ -221,7 +226,7 @@ interface BitwardenExport {
     notes?: string | null;
     favorite?: boolean;
     folderId?: string | null;
-    login?: { username?: string | null; password?: string | null; uris?: { uri?: string | null }[] | null };
+    login?: { username?: string | null; password?: string | null; totp?: string | null; uris?: { uri?: string | null }[] | null };
     fields?: { name?: string | null; value?: string | null; type?: number }[] | null;
   }[];
 }
@@ -241,12 +246,15 @@ function fromBitwarden(data: BitwardenExport): PortableEntry[] {
       codes: '',
       category: (i.folderId && folders.get(i.folderId)) || null,
       favorite: Boolean(i.favorite),
-      customFields: (Array.isArray(i.fields) ? i.fields : []).filter((f) => f && typeof f === 'object').map((f) => ({
-        id: '',
-        label: f.name ?? '',
-        value: f.value ?? '',
-        hidden: f.type === 1,
-      })),
+      customFields: [
+        ...(typeof i.login?.totp === 'string' && i.login.totp ? [{ id: '', label: 'Two-factor key', value: i.login.totp, hidden: true }] : []),
+        ...(Array.isArray(i.fields) ? i.fields : []).filter((f) => f && typeof f === 'object').map((f) => ({
+          id: '',
+          label: f.name ?? '',
+          value: f.value ?? '',
+          hidden: f.type === 1,
+        })),
+      ],
     }));
 }
 
@@ -305,7 +313,7 @@ export async function exportVault(
 
 // --------------------------------------------------------------- import
 
-async function parseImport(content: string, password?: string): Promise<{ source: string; data: PortableVault }> {
+async function parseImport(content: string, password?: string): Promise<{ source: string; data: PortableVault; native?: boolean; unsupported?: number }> {
   const trimmed = content.trim();
   if (!trimmed) throw new HttpError(400, 'File is empty');
   if (!trimmed.startsWith('{')) {
@@ -324,7 +332,7 @@ async function parseImport(content: string, password?: string): Promise<{ source
     const key = await deriveKey(password, json.kdf);
     try {
       const data = decryptJson<PortableVault>(key, Buffer.from(String(json.data), 'base64'), EXPORT_AAD);
-      return { source: 'Keys encrypted export', data };
+      return { source: 'Keys encrypted export', data, native: true };
     } catch (err) {
       if (err instanceof DecryptionError) throw new HttpError(400, 'Wrong password for this export', 'BAD_PASSWORD');
       throw err;
@@ -333,11 +341,12 @@ async function parseImport(content: string, password?: string): Promise<{ source
     }
   }
   if (json.format === 'keys-plain' || json.format === 'vaultx-plain') {
-    return { source: 'Keys JSON', data: json as unknown as PortableVault };
+    return { source: 'Keys JSON', data: json as unknown as PortableVault, native: true };
   }
   if (json.encrypted === true) throw new HttpError(400, 'Encrypted Bitwarden exports are not supported; export as unencrypted JSON');
   if (Array.isArray(json.items)) {
-    return { source: 'Bitwarden JSON', data: { categories: [], entries: fromBitwarden(json as BitwardenExport) } };
+    const entries = fromBitwarden(json as BitwardenExport);
+    return { source: 'Bitwarden JSON', data: { categories: [], entries }, unsupported: json.items.length - entries.length };
   }
   throw new HttpError(400, 'Unrecognised JSON format');
 }
@@ -349,37 +358,44 @@ export async function importVault(
   content: string,
   password?: string,
 ): Promise<ImportResult> {
-  const { source, data } = await parseImport(content, password);
+  const { source, data, native, unsupported } = await parseImport(content, password);
   const key = getKey();
   if (!Array.isArray(data?.entries)) throw new HttpError(400, 'Import file has no entries');
   if (data.entries.length > 100_000) throw new HttpError(413, 'That file has more than 100,000 items. Split it and import each part.');
   if (Array.isArray(data.categories) && data.categories.length > 1000) throw new HttpError(413, 'That file has more than 1,000 categories');
   if (Array.isArray(data.icons) && data.icons.length > 100_000) throw new HttpError(413, 'That file has more than 100,000 icons');
 
-  const fingerprint = (e: EntryInput) => JSON.stringify([
+  const fingerprint = (e: EntryInput, history: PortableEntry['history'] = []) => JSON.stringify([
     e.type, e.title.trim(), e.username.trim(), e.password, e.url.trim(), e.notes, e.codes,
     e.customFields.map(({ label, value, hidden }) => [label, value, hidden]),
+    ...(native ? [e.categoryId, e.favorite, e.icon, history.map((h) => [h.password, h.changedAt])] : []),
   ]);
-  const existing = new Set(vault.listEntries(key).map(fingerprint));
 
   let imported = 0;
   let skipped = 0;
   let categoriesCreated = 0;
-  // Existing categories are read once; each lookup used to decrypt them all again.
-  const categoryIds = new Map(vault.listCategories(key).map((c) => [c.name.toLowerCase(), c.id]));
-  const categoryFor = (name: string | null | undefined): string | null => {
-    if (!name || typeof name !== 'string' || !name.trim()) return null;
-    const norm = name.trim().slice(0, 60);
-    const cached = categoryIds.get(norm.toLowerCase());
-    if (cached) return cached;
-    if (categoriesCreated >= 1000) return null; // a file can't flood the sidebar
-    const { category, created } = vault.findOrCreateCategory(key, norm);
-    if (created) categoriesCreated++;
-    categoryIds.set(norm.toLowerCase(), category.id);
-    return category.id;
-  };
 
   vault.store.transaction(() => {
+    const existing = new Map<string, number>();
+    for (const entry of vault.listEntries(key)) {
+      const signature = fingerprint(entry, entry.history);
+      existing.set(signature, (existing.get(signature) ?? 0) + 1);
+    }
+    const purged = native ? purgedIds(vault.store.db) : new Set<string>();
+    const categoryIds = new Map(vault.listCategories(key).map((c) => [c.name.toLowerCase(), c.id]));
+    const categoryFor = (name: string | null | undefined): string | null => {
+      if (typeof name !== 'string' || !name.trim()) return null;
+      const norm = name.trim().slice(0, 60);
+      const cached = categoryIds.get(norm.toLowerCase());
+      if (cached) return cached;
+      if (categoriesCreated >= 1000) return null;
+      const color = data.categoryColors?.[name];
+      const category = vault.insertCategory(key, norm, Date.now(), typeof color === 'string' && Object.hasOwn(CATEGORY_COLORS, color) ? color : null);
+      categoriesCreated++;
+      categoryIds.set(norm.toLowerCase(), category.id);
+      return category.id;
+    };
+
     for (const name of Array.isArray(data.categories) ? data.categories : []) categoryFor(name);
     for (const raw of data.entries) {
       let input;
@@ -389,25 +405,37 @@ export async function importVault(
         skipped++;
         continue;
       }
-      if (existing.has(fingerprint(input))) {
+      const id = native && typeof raw.id === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(raw.id) && !purged.has(raw.id) ? raw.id : undefined;
+      if (id && vault.store.get('entries', id)) {
         skipped++;
         continue;
       }
-      input.categoryId = categoryFor(raw.category);
+      if (native) input.categoryId = categoryFor(raw.category);
       const history = Array.isArray(raw.history)
         ? raw.history
             .filter((h) => h && typeof h.password === 'string' && Number.isFinite(h.changedAt))
+            .slice(0, 20)
             .map((h) => ({ password: h.password.slice(0, 4096), changedAt: h.changedAt }))
         : [];
+      const signature = fingerprint(input, history);
+      const matches = existing.get(signature) ?? 0;
+      if (!id && matches > 0) {
+        // Older native backups have no IDs. Match each existing record at most once.
+        if (native) existing.set(signature, matches - 1);
+        skipped++;
+        continue;
+      }
+      if (!native) input.categoryId = categoryFor(raw.category);
       vault.createEntry(key, input, {
+        id,
         createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : undefined,
         passwordUpdatedAt: Number.isFinite(raw.passwordUpdatedAt) ? raw.passwordUpdatedAt : undefined,
         history,
       });
-      existing.add(fingerprint(input));
+      if (!native) existing.set(signature, 1);
       imported++;
     }
   });
 
-  return { imported, skipped, categoriesCreated, source };
+  return { imported, skipped, categoriesCreated, source, ...(unsupported ? { unsupported } : {}) };
 }
