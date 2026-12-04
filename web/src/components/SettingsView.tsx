@@ -130,13 +130,6 @@ export function SettingsView({
       live = false;
     };
   }, []);
-  const [version, setVersion] = useState<string | undefined>();
-  useEffect(() => {
-    api.appInfo().then(
-      (i) => setVersion(i.version),
-      () => undefined,
-    );
-  }, []);
   const credential: Credential = vaultStatus?.credential ?? { type: 'password' };
   const terms = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
   const lockingRows = matchingRows(terms, searchTerms.locking, [
@@ -234,7 +227,6 @@ export function SettingsView({
                       aria-pressed={shown}
                       onClick={() => save({ hideIcons: { ...settings.hideIcons, [type]: shown } })}
                     >
-                      {shown && <Check size={13} aria-hidden="true" />}
                       {TYPE_LABELS[type].many}
                     </button>
                   );
@@ -319,7 +311,6 @@ export function SettingsView({
             {vaultStatus && !vaultStatus.storage.isDefault && <SharingSection sync={sync} onMerged={onMerged} />}
             <BackupSection credential={credential} onImported={onImported} />
             <CategoriesSection categories={categories} onChanged={onCategoriesChanged} />
-            {!hasSearch && version && <footer className="settings-version">Keys {version}</footer>}
           </VisibleSettings.Provider>
         )}
       </div>

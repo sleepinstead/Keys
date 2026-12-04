@@ -2539,11 +2539,6 @@ svg.dial-layer {
   padding: 36px 0;
   text-align: center;
 }
-.settings-version {
-  margin-top: 28px;
-  color: var(--text-3);
-  font-size: 12px;
-}
 @media (max-width: 600px) {
   .dialog-layer.dialog-layer-right {
     padding: max(8px, env(safe-area-inset-top)) max(8px, env(safe-area-inset-right))
@@ -5992,36 +5987,55 @@ button.sync-note {
   top: calc(var(--page-head-h, 120px) + 24px);
 }
 
-/* Settings → Icons: one row of on/off chips instead of four switch rows. */
+/* Settings → Icons */
 .icon-chips {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 .icon-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 12px;
+  display: grid;
+  place-items: center;
+  min-height: 38px;
+  padding: 6px 8px;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: var(--r-md);
   background: var(--bg);
   color: var(--text-3);
   font: inherit;
   font-size: 13px;
   font-weight: 500;
+  text-align: center;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  transition:
+    background-color 0.24s var(--ease),
+    border-color 0.24s var(--ease),
+    color 0.24s var(--ease),
+    box-shadow 0.24s var(--ease),
+    transform 0.22s var(--ease);
 }
-.icon-chip:hover {
-  border-color: var(--border-strong);
-  color: var(--text);
+@media (hover: hover) {
+  .icon-chip[aria-pressed='false']:hover {
+    border-color: var(--border-strong);
+    background: var(--bg-hover);
+    color: var(--text);
+  }
 }
 .icon-chip[aria-pressed='true'] {
   border-color: var(--text);
   background: var(--text);
   color: var(--bg);
+  box-shadow: var(--shadow-xs);
+}
+.icon-chip:focus-visible {
+  outline: 2px solid var(--text-3);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .icon-chip:active {
+    transform: scale(0.975);
+    transition-duration: 0.18s, 0.18s, 0.18s, 0.18s, 0.1s;
+  }
 }
 
 /* Very long lists render only what's on screen, so each row has a fixed height there. */
