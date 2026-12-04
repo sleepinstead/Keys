@@ -589,8 +589,7 @@ svg {
 /* PIN boxes, the same as the app's. One real input sits on top, invisible, so typing, pasting
    and password managers all just work. */
 .otp {
-  --cell-w: 42px;
-  --cell-h: 50px;
+  --cell-size: 42px;
   --gap: 7px;
   position: relative;
   display: flex;
@@ -615,8 +614,10 @@ svg {
 .otp-cell {
   display: grid;
   place-items: center;
-  flex: 0 1 var(--cell-w);
-  height: var(--cell-h);
+  /* Allow for six digits, six gaps, and the separator with its margins. */
+  flex: 0 0 min(var(--cell-size), calc((100% - 6 * var(--gap) - 12px) / 6));
+  aspect-ratio: 1;
+  min-width: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-subtle);

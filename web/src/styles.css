@@ -1100,9 +1100,8 @@ select.input-sm.select,
 /* ============================================================= OTP input */
 
 .otp {
-  --cell-w: 54px;
-  --cell-h: 58px;
-  --gap: 10px;
+  --cell-size: 54px;
+  --gap: 7px;
   position: relative;
   display: flex;
   justify-content: center;
@@ -1111,15 +1110,8 @@ select.input-sm.select,
   width: 100%;
   cursor: text;
 }
-/* Longer PINs get narrower boxes so all of them fit on one line. */
-.otp[data-length='6'] {
-  --cell-w: 46px;
-  --cell-h: 54px;
-  --gap: 7px;
-}
 .otp-md {
-  --cell-w: 42px;
-  --cell-h: 46px;
+  --cell-size: 46px;
   --gap: 6px;
   justify-content: flex-start;
 }
@@ -1154,9 +1146,10 @@ select.input-sm.select,
   position: relative;
   display: grid;
   place-items: center;
-  flex: 0 1 var(--cell-w);
+  /* Reserve room for the six-digit layout so both lengths use the same squares. */
+  flex: 0 0 min(var(--cell-size), calc((100% - 5 * var(--gap) - 20px) / 6));
+  aspect-ratio: 1;
   min-width: 0;
-  height: var(--cell-h);
   border: 1px solid var(--border);
   border-radius: 14px;
   background: var(--bg-subtle);
@@ -3455,9 +3448,6 @@ svg.dial-layer {
   .otp {
     --gap: 6px;
   }
-  .otp-cell {
-    --cell-h: 50px;
-  }
 }
 
 /* =========================================================== preferences */
@@ -4208,10 +4198,6 @@ svg.dial-layer {
 .cred-dialog .cred-desc .badge {
   margin-right: 8px;
   vertical-align: 1px;
-}
-/* Compact PIN boxes (Settings) keep one height whatever the PIN length. */
-.otp-md[data-length] {
-  --cell-h: 46px;
 }
 .cred-dialog .strength-text {
   justify-content: center;
