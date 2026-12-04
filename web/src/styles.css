@@ -1,6 +1,6 @@
 /* Keys — monochrome. Dark theme: cool slate greys (after beautifului.dev/harness).
    Black, white and neutral greys; colour only where it carries meaning
-   (destructive red, weak/fair/strong). Thin borders, soft shadows, no gradients. */
+   (destructive red, password strength, favorites). Thin borders, soft shadows, no gradients. */
 
 /* ================================================================ tokens */
 
@@ -32,6 +32,7 @@
   --primary: #171717;
   --primary-hover: #2a2a2a;
   --on-primary: #ffffff;
+  --favorite: #ad7500;
   --danger: #dc2626;
   --danger-hover: #c81e1e;
   --danger-text: #b91c1c;
@@ -74,6 +75,7 @@
     --primary: oklch(96.4% 0.002 247.8);
     --primary-hover: oklch(88% 0.004 250);
     --on-primary: oklch(23.1% 0.004 264.5);
+    --favorite: #facc15;
     --danger: #d93a40; /* white text on it stays at 4.5:1 */
     --danger-hover: #ef5f63;
     --danger-text: #ff8a8a;
@@ -115,6 +117,7 @@
   --primary: oklch(96.4% 0.002 247.8);
   --primary-hover: oklch(88% 0.004 250);
   --on-primary: oklch(23.1% 0.004 264.5);
+  --favorite: #facc15;
   --danger: #d93a40; /* white text on it stays at 4.5:1 */
   --danger-hover: #ef5f63;
   --danger-text: #ff8a8a;
@@ -2108,8 +2111,8 @@ svg.dial-layer {
 .entry-row-fav,
 .is-fav {
   flex: none;
-  color: var(--text);
-  fill: var(--text);
+  color: var(--favorite);
+  fill: currentColor;
 }
 
 /* ---------------------------------------------------------------- detail */
