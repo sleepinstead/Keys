@@ -20,7 +20,8 @@ import { GeneratorView } from './Generator.tsx'; // already in the main bundle (
 import type { Sort } from './EntryList.tsx';
 import { Sidebar, viewKey } from './Sidebar.tsx';
 import type { Filter, View } from './Sidebar.tsx';
-import { AppMark, EmptyState, IconButton, Kbd } from './ui.tsx';
+import type { SettingsTarget } from './SettingsView.tsx';
+import { AppMark, Dialog, EmptyState, IconButton, Kbd, Spinner } from './ui.tsx';
 
 /**
  * A page that loads separately (keeping startup small) but is fetched in the background soon after
@@ -335,19 +336,40 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
           ? TYPE_LABELS[filter.type].many
           : (categories.find((c) => c.id === filter.categoryId)?.name ?? 'Category');
 
-  // The browser extension links here to connect: open Settings with the code dialog.
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTarget, setSettingsTarget] = useState<SettingsTarget>();
+  const settingsReturnFocus = useRef<HTMLElement | null>(null);
+  const openSettings = useCallback((target?: SettingsTarget) => {
+    if (!settingsOpen) {
+      settingsReturnFocus.current = navOpen ? menuButton.current : document.activeElement as HTMLElement | null;
+    }
+    setSettingsTarget(target);
+    setSettingsOpen(true);
+    setNavOpen(false);
+  }, [navOpen, settingsOpen]);
+
+  // The browser extension links here to open the pairing dialog on top of Settings.
   const [connectBrowser, setConnectBrowser] = useState(false);
+  const closeSettings = useCallback(() => {
+    setSettingsOpen(false);
+    setConnectBrowser(false);
+    requestAnimationFrame(() => {
+      const opener = settingsReturnFocus.current;
+      const fallback = narrow ? menuButton.current : document.querySelector<HTMLElement>('.nav-item[aria-current="page"]');
+      (opener?.isConnected && !opener.closest('[inert]') ? opener : fallback)?.focus({ preventScroll: true });
+    });
+  }, [narrow]);
   useEffect(() => {
     const check = () => {
       if (window.location.hash !== '#connect-browser') return;
       window.history.replaceState(null, '', window.location.pathname);
-      setView({ kind: 'settings' });
+      openSettings('browser');
       setConnectBrowser(true);
     };
     check();
     window.addEventListener('hashchange', check);
     return () => window.removeEventListener('hashchange', check);
-  }, []);
+  }, [openSettings]);
 
   const selectView = useCallback((v: View) => {
     setView(v);
@@ -439,10 +461,10 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
       create,
       generator: () => selectView({ kind: 'generator' }),
       audit: () => selectView({ kind: 'audit' }),
-      settings: () => selectView({ kind: 'settings' }),
+      settings: () => openSettings(),
       lock: onLock,
     }),
-    [openItem, create, selectView, onLock],
+    [openItem, create, selectView, openSettings, onLock],
   );
 
   // Global shortcuts. Ignored while typing or while a dialog is open.
@@ -471,16 +493,16 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'k') {
         // Not over an open dialog: the palette would open behind it and take the typing.
-        if (document.querySelector('.dialog-layer')) return;
+        if (settingsOpen || document.querySelector('.dialog-layer')) return;
         e.preventDefault();
         setPaletteOpen((o) => !o);
         return;
       }
       // ⌘, : Settings, as in every Mac app.
       if (mod && e.key === ',') {
-        if (document.querySelector('.dialog-layer')) return;
+        if (settingsOpen || document.querySelector('.dialog-layer')) return;
         e.preventDefault();
-        selectView({ kind: 'settings' });
+        openSettings();
         return;
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === 'l') {
@@ -488,7 +510,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
         onLock();
         return;
       }
-      if (mod || e.altKey || isTypingTarget(e.target) || document.querySelector('.dialog-layer, .palette-layer, .menu')) return;
+      if (settingsOpen || mod || e.altKey || isTypingTarget(e.target) || document.querySelector('.dialog-layer, .palette-layer, .menu')) return;
       if (e.key === '/') {
         e.preventDefault();
         setView((v) => (v.kind === 'items' ? v : { kind: 'items', filter: { kind: 'all' } }));
@@ -527,7 +549,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
 
   return (
     <SettingsProvider value={{ settings, updateSettings }}>
-      <div className="shell" data-nav-open={navOpen || undefined} data-detail={showingDetail || undefined}>
+      <div className="shell" inert={settingsOpen} data-nav-open={navOpen || undefined} data-detail={showingDetail || undefined}>
         <header className="topbar" inert={narrow && navOpen}>
           <IconButton ref={menuButton} label="Menu" onClick={() => setNavOpen(true)} aria-expanded={navOpen} aria-controls="main-nav">
             <MenuIcon size={19} />
@@ -554,6 +576,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
           onDeleteCategory={(c) => void deleteCategory(c)}
           onLock={onLock}
           onSearch={() => setPaletteOpen(true)}
+          onSettings={openSettings}
           expiresAt={expiresAt}
           idleMs={settings.autoLockMinutes * 60_000}
           auditCount={auditCount}
@@ -595,7 +618,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
                     refreshTrash();
                   }}
                   onCreate={create}
-                  onImport={() => selectView({ kind: 'settings' })}
+                  onImport={() => openSettings('backup')}
                   totalCount={entries?.length ?? -1}
                   defaultType={defaultType}
                 />
@@ -660,31 +683,6 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
                     }}
                   />
                 )}
-                {view.kind === 'settings' && (
-                  <SettingsView
-                    categories={categories}
-                    onStatusChanged={onStatusChanged}
-                    sync={sync}
-                    onMerged={async () => {
-                      setSync(await api.sync().catch(() => sync));
-                      await Promise.all([loadEntries(), loadCategories()]);
-                      setDetailVersion((v) => v + 1);
-                      refreshAudit();
-                      refreshTrash();
-                    }}
-                    connectBrowser={connectBrowser}
-                    onConnectBrowserDone={() => setConnectBrowser(false)}
-                    onCategoriesChanged={async () => {
-                      await loadCategories();
-                      await loadEntries();
-                    }}
-                    onImported={async () => {
-                      await loadCategories();
-                      await loadEntries();
-                      refreshAudit();
-                    }}
-                  />
-                )}
                 </Suspense>
               </motion.div>
             )}
@@ -694,6 +692,34 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
         <EntryEditorDialog state={editor} categories={categories} onSaved={onSaved} onClose={() => setEditor(null)} />
         <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} entries={entries ?? []} actions={paletteActions} />
       </div>
+      <Dialog open={settingsOpen} onClose={closeSettings} placement="right" className="dialog-settings" title="Settings" bare>
+        <Suspense fallback={<div className="dialog-body settings-loading" role="status" aria-label="Loading settings"><Spinner /></div>}>
+          <SettingsView
+            target={settingsTarget}
+            categories={categories}
+            onStatusChanged={onStatusChanged}
+            sync={sync}
+            onMerged={async () => {
+              setSync(await api.sync().catch(() => sync));
+              await Promise.all([loadEntries(), loadCategories()]);
+              setDetailVersion((v) => v + 1);
+              refreshAudit();
+              refreshTrash();
+            }}
+            connectBrowser={connectBrowser}
+            onConnectBrowserDone={() => setConnectBrowser(false)}
+            onCategoriesChanged={async () => {
+              await loadCategories();
+              await loadEntries();
+            }}
+            onImported={async () => {
+              await loadCategories();
+              await loadEntries();
+              refreshAudit();
+            }}
+          />
+        </Suspense>
+      </Dialog>
     </SettingsProvider>
   );
 }

@@ -4,9 +4,8 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useMotionValue, useSpring, useTransform, useVelocity } from 'motion/react';
 import { Check, Copy, Folder, Monitor, Moon, Sun, X } from 'lucide-react';
 import { api } from '../api.ts';
-import { dialog, fade, pop, quick } from '../motion.ts';
+import { dialog, fade, pop, quick, smooth } from '../motion.ts';
 import { isMac } from '../util.ts';
-import { play } from '../sound.ts';
 import { CATEGORY_COLORS } from '../../shared/types.ts';
 import type { Appearance, CategoryColor, EntryType, StrengthResult } from '../../shared/types.ts';
 
@@ -371,10 +370,6 @@ export function Switch({ checked, onChange, label, id, disabled }: { checked: bo
     return () => c.stop();
   }, [checked, dragging, x, still]);
 
-  const flip = (to: boolean) => {
-    play(to ? 'click' : 'off');
-    onChange(to);
-  };
   const local = (clientX: number) => {
     const b = el.current;
     if (!b) return 0;
@@ -412,11 +407,10 @@ export function Switch({ checked, onChange, label, id, disabled }: { checked: bo
         const nx = swClamp(p - g.grab, SW_MIN, SW_MAX);
         if (Math.abs(nx - x.get()) > 0.4) g.moved = true;
         x.set(nx);
-        play('drag', { at: (nx - SW_MIN) / (SW_MAX - SW_MIN), gap: 150 });
         const on = nx > SW_MID;
         if (on !== g.on) {
           g.on = on;
-          flip(on);
+          onChange(on);
         }
       }}
       onPointerUp={(e) => {
@@ -428,7 +422,7 @@ export function Switch({ checked, onChange, label, id, disabled }: { checked: bo
         } catch {
           /* ignore */
         }
-        if (!g.moved) flip(!checked);
+        if (!g.moved) onChange(!checked);
         setDragging(false);
       }}
       onPointerCancel={() => {
@@ -439,7 +433,7 @@ export function Switch({ checked, onChange, label, id, disabled }: { checked: bo
       onPointerLeave={() => setHover(false)}
       onClick={(e) => {
         /* keyboard activation (Space/Enter) arrives as a click with no pointer */
-        if (e.detail === 0) flip(!checked);
+        if (e.detail === 0) onChange(!checked);
       }}
     >
       <span className="switch-blobs" aria-hidden="true">
@@ -745,6 +739,7 @@ export function Dialog({
   hideClose,
   bare,
   className = '',
+  placement = 'center',
 }: {
   open: boolean;
   onClose: () => void;
@@ -757,11 +752,18 @@ export function Dialog({
   /** Render children as-is (for content that brings its own body and footer, like a form). */
   bare?: boolean;
   className?: string;
+  placement?: 'center' | 'right';
 }) {
   const panel = useRef<HTMLDivElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const titleId = useId();
   const descId = useId();
+  const panelMotion = placement === 'right' ? {
+    initial: { opacity: 0, x: '100%' },
+    animate: { opacity: 1, x: 0 },
+    exit: { opacity: 0, x: '100%' },
+    transition: smooth,
+  } : dialog;
 
   useEffect(() => {
     if (!open) return;
@@ -801,7 +803,7 @@ export function Dialog({
   return createPortal(
     <AnimatePresence>
       {open && (
-        <motion.div className="dialog-layer" {...fade} onKeyDown={onKeyDown}>
+        <motion.div className={placement === 'right' ? 'dialog-layer dialog-layer-right' : 'dialog-layer'} {...fade} onKeyDown={onKeyDown}>
           <div className="dialog-overlay" onClick={onClose} />
           <motion.div
             ref={panel}
@@ -811,7 +813,7 @@ export function Dialog({
             aria-describedby={description ? descId : undefined}
             tabIndex={-1}
             className={`dialog dialog-${size} ${className}`.trim()}
-            {...dialog}
+            {...panelMotion}
           >
             <header className="dialog-head">
               <div>

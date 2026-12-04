@@ -14,7 +14,7 @@ export type Filter =
   | { kind: 'type'; type: EntryType }
   | { kind: 'category'; categoryId: string };
 
-export type View = { kind: 'items'; filter: Filter } | { kind: 'generator' } | { kind: 'audit' } | { kind: 'trash' } | { kind: 'settings' };
+export type View = { kind: 'items'; filter: Filter } | { kind: 'generator' } | { kind: 'audit' } | { kind: 'trash' };
 
 export const TYPE_ICONS: Record<EntryType, ReactNode> = {
   login: <KeyRound size={16} />,
@@ -86,6 +86,7 @@ export function Sidebar({
   onDeleteCategory,
   onLock,
   onSearch,
+  onSettings,
   expiresAt,
   idleMs,
   auditCount,
@@ -105,6 +106,7 @@ export function Sidebar({
   onDeleteCategory: (category: Category) => void;
   onLock: () => void;
   onSearch: () => void;
+  onSettings: (target?: 'sharing') => void;
   expiresAt: number | null;
   idleMs: number;
   auditCount: number | null;
@@ -217,7 +219,7 @@ export function Sidebar({
           <NavItem active={key === 'generator'} onClick={go({ kind: 'generator' })} icon={<Sparkles size={16} />} label="Generator" />
           <NavItem active={key === 'audit'} onClick={go({ kind: 'audit' })} icon={<ShieldCheck size={16} />} label="Security audit" count={auditCount ?? undefined} tone="red" />
           <NavItem active={key === 'trash'} onClick={go({ kind: 'trash' })} icon={<Trash2 size={16} />} label="Recently deleted" count={trashCount || undefined} />
-          <NavItem active={key === 'settings'} onClick={go({ kind: 'settings' })} icon={<SlidersHorizontal size={16} />} label="Settings" />
+          <NavItem active={false} onClick={() => onSettings()} icon={<SlidersHorizontal size={16} />} label="Settings" />
         </ul>
         </div>
 
@@ -321,7 +323,7 @@ export function Sidebar({
 
       <div className="sidebar-foot">
         {sync && sync.conflicts.length > 0 && (
-          <button type="button" className="sync-note sync-note-warn" onClick={go({ kind: 'settings' })}>
+          <button type="button" className="sync-note sync-note-warn" onClick={() => onSettings('sharing')}>
             <TriangleAlert size={14} aria-hidden="true" />
             {sync.conflicts.length === 1 ? 'A conflicting copy to merge' : `${sync.conflicts.length} conflicting copies to merge`}
           </button>

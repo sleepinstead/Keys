@@ -1,7 +1,7 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
-import type { CSSProperties, DragEvent, FormEvent, ReactNode } from 'react';
+import { createContext, Fragment, useContext, useEffect, useRef, useState } from 'react';
+import type { DragEvent, FormEvent, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Archive, Check, Eye, Globe, EyeOff, FileDown, Folder, FileLock2, FileSpreadsheet, FileUp, Grid3x3, HardDrive, KeyRound, MonitorSmartphone, Palette, Pencil, Plus, Shapes, ShieldCheck, Timer, Trash2, TriangleAlert, X } from 'lucide-react';
+import { Check, Eye, EyeOff, FileDown, FileLock2, FileSpreadsheet, FileUp, Pencil, Plus, Search, Trash2, TriangleAlert, X } from 'lucide-react';
 import { api, ApiError, errorMessage, LOCK_EVENT } from '../api.ts';
 import { useConfirm, useSettings, useToast } from '../context.tsx';
 import { collapse, fade } from '../motion.ts';
@@ -16,40 +16,43 @@ import { StorageDialog } from './StorageDialog.tsx';
 import { ColorMenu } from './ColorMenu.tsx';
 import { Select } from './Select.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
-import { Button, Dialog, Field, IconButton, OtpInput, radioKeys, radioTabIndex, Segmented, StrengthMeter, Switch, ThemeToggle, useStrength, FolderIcon } from './ui.tsx';
+import { Button, Dialog, Field, IconButton, OtpInput, radioKeys, radioTabIndex, Segmented, Spinner, StrengthMeter, Switch, ThemeToggle, useStrength, FolderIcon } from './ui.tsx';
 
-type Size = 'wide' | 'narrow' | 'half' | 'full';
+const searchTerms = {
+  appearance: 'appearance theme system light dark mode',
+  icons: 'icons website favicons logins notes API keys recovery codes',
+  credential: 'change unlock method master password PIN none credential',
+  locking: 'locking',
+  pin: 'unlock with a PIN quick unlock setup change master password',
+  audit: 'security audit',
+  storage: 'database file location path connect move download new empty database built in default erase wipe iCloud Google Drive',
+  sharing: 'your other devices computers sync shared conflicts conflicting copy merge',
+  backup: 'backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password',
+  categories: 'categories folders manage rename create delete add recolour organize',
+  browser: 'browser extension connect pair code disconnect Chrome Edge Brave Chromium autofill',
+};
+type SettingSection = keyof typeof searchTerms;
+export type SettingsTarget = Extract<SettingSection, 'backup' | 'sharing' | 'browser'>;
+const VisibleSettings = createContext<ReadonlySet<SettingSection> | null>(null);
 
-/** One tile of the settings bento grid. */
-function Section({
-  title,
-  lede,
-  children,
-  icon,
-  size = 'half',
-  tall,
-  action,
-}: {
+function matchingRows<Row extends string>(terms: string[], title: string, rows: [Row, string][]): Set<Row> {
+  return new Set(rows.filter(([, words]) => terms.every((term) => `${title} ${words}`.toLowerCase().includes(term))).map(([row]) => row));
+}
+
+function Section({ section, title, lede, children }: {
+  section: SettingSection;
   title: string;
   lede?: ReactNode;
   children: ReactNode;
-  delay?: number;
-  icon?: ReactNode;
-  size?: Size;
-  tall?: boolean;
-  action?: ReactNode;
 }) {
+  const visible = useContext(VisibleSettings);
   return (
-    <section className={`bento-card bento-${size}${tall ? ' bento-tall' : ''}`}>
-      <header className="bento-head">
-        {icon && <span className="tile-icon">{icon}</span>}
-        <div className="bento-head-text">
-          <h2>{title}</h2>
-          {lede && <p className="settings-lede">{lede}</p>}
-        </div>
-        {action && <div className="bento-head-action">{action}</div>}
+    <section className="settings-section" data-settings-section={section} hidden={visible !== null && !visible.has(section)}>
+      <header className="settings-section-head">
+        <h3>{title}</h3>
+        {lede && <p>{lede}</p>}
       </header>
-      <div className="bento-body">{children}</div>
+      <div className="settings-section-body">{children}</div>
     </section>
   );
 }
@@ -82,6 +85,7 @@ function SelectRow({
 }
 
 export function SettingsView({
+  target,
   categories,
   sync,
   onMerged,
@@ -91,6 +95,7 @@ export function SettingsView({
   onImported,
   onStatusChanged,
 }: {
+  target?: SettingsTarget;
   categories: Category[];
   /** Other computers using this database file, and conflict copies to merge. */
   sync: SyncStatus | null;
@@ -106,13 +111,14 @@ export function SettingsView({
   const save = (patch: Parameters<typeof updateSettings>[0]) => void updateSettings(patch).catch(() => {});
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
   const [browsers, setBrowsers] = useState<BrowserPairing[] | null>(null);
+  const [query, setQuery] = useState('');
+  const search = useRef<HTMLInputElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const updateVaultStatus = (status: VaultStatus) => {
     setVaultStatus(status);
     onStatusChanged(status);
   };
   const refreshStatus = () => api.status().then(updateVaultStatus).catch(() => {});
-  // Everything the page shows is fetched first and drawn once. Tiles flow into columns, so a
-  // section appearing late would reshuffle the whole page while it fades in.
   useEffect(() => {
     let live = true;
     void Promise.all([api.status().catch(() => null), api.browsers().catch(() => [])]).then(([st, list]) => {
@@ -132,133 +138,192 @@ export function SettingsView({
     );
   }, []);
   const credential: Credential = vaultStatus?.credential ?? { type: 'password' };
-  if (!browsers) return null;
+  const terms = query.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const lockingRows = matchingRows(terms, searchTerms.locking, [
+    ['automatic', 'automatic unlock open without master password PIN'],
+    ['idle', 'lock after inactivity idle timeout'],
+    ['background', 'lock in the background switch tabs minimise minimize window'],
+    ['clipboard', 'clear copied secrets passwords codes clipboard'],
+  ]);
+  if (!vaultStatus || credential.type === 'none') lockingRows.delete('automatic');
+  const auditRows = matchingRows(terms, searchTerms.audit, [
+    ['age', 'flag passwords older than age outdated'],
+    ['breach', 'breach checking Have I Been Pwned'],
+  ]);
+  const visible = new Set((Object.keys(searchTerms) as SettingSection[]).filter((section) => {
+    if (section === 'locking') return lockingRows.size > 0;
+    if (section === 'audit') return auditRows.size > 0;
+    if (section === 'credential' || section === 'storage' || section === 'sharing' || section === 'pin') {
+      if (!vaultStatus) return false;
+      if (section === 'sharing' && vaultStatus.storage.isDefault) return false;
+      if (section === 'pin' && credential.type !== 'password') return false;
+    }
+    return terms.every((term) => searchTerms[section].toLowerCase().includes(term));
+  }));
+  const hasSearch = terms.length > 0;
+
+  useEffect(() => {
+    if (target || connectBrowser) setQuery('');
+  }, [target, connectBrowser]);
+
+  useEffect(() => {
+    if (!target || !browsers) return;
+    const frame = requestAnimationFrame(() => {
+      content.current?.querySelector<HTMLElement>(`[data-settings-section="${target}"]`)?.scrollIntoView({ block: 'start' });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target, browsers]);
 
   return (
-    <div className="page page-wide">
-      <header className="page-head">
-        <h1>
-          Settings
-          {version && <span className="version-pill" title="The version of Keys you’re running">Keys {version}</span>}
-        </h1>
-        <p className="page-lede">Everything here is saved encrypted in your database file.</p>
-      </header>
-
-      {/* Tiles flow into balanced columns and are only as tall as their content. */}
-      {/* Two columns that fill top to bottom, with as many rows as the left column has cards:
-          cards side by side share a row, so they start (and end) on the same line. */}
-      <div className="settings-masonry" style={{ '--rows': 5 + (vaultStatus && !vaultStatus.storage.isDefault ? 1 : 0) } as CSSProperties}>
-      {vaultStatus && <CredentialSection credential={credential} onChanged={refreshStatus} />}
-      <Section title="Appearance" icon={<Palette size={17} />} size="narrow">
-        <div className="group">
-          <div className="setting-row">
-            <div>
-              <div className="setting-label">Theme</div>
-              <div className="setting-desc">Match your system, or always use light or dark.</div>
-            </div>
-            <ThemeToggle value={settings.appearance} onChange={(v) => save({ appearance: v })} />
-          </div>
-        </div>
-      </Section>
-      {vaultStatus && <StorageSection storage={vaultStatus.storage} credential={vaultStatus.credential} onMoved={refreshStatus} />}
-      {vaultStatus && !vaultStatus.storage.isDefault && <SharingSection sync={sync} onMerged={onMerged} />}
-
-      <Section title="Icons" icon={<Shapes size={17} />} size="narrow" lede="Kinds that are off show as plain text rows. Logins also fetch website icons.">
-        <div className="icon-chips" role="group" aria-label="Show icons for">
-          {(Object.keys(TYPE_LABELS) as EntryType[]).map((type) => {
-            const shown = !settings.hideIcons[type];
-            return (
-              <button
-                key={type}
-                type="button"
-                className="icon-chip"
-                aria-pressed={shown}
-                onClick={() => save({ hideIcons: { ...settings.hideIcons, [type]: shown } })}
-              >
-                {shown && <Check size={13} aria-hidden="true" />}
-                {TYPE_LABELS[type].many}
-              </button>
-            );
-          })}
-        </div>
-      </Section>
-
-      <Section title="Locking" icon={<Timer size={17} />} size="wide">
-        <div className="group">
-          {vaultStatus && credential.type !== 'none' && <AutoUnlockRow status={vaultStatus} onChanged={updateVaultStatus} />}
-          <SelectRow
-            label="Lock after inactivity"
-            value={settings.autoLockMinutes}
-            onChange={(v) => save({ autoLockMinutes: v })}
-            options={[
-              [1, '1 min'],
-              [5, '5 min'],
-              [15, '15 min'],
-              [30, '30 min'],
-              [60, '1 hr'],
-              [240, '4 hr'],
-            ]}
-          />
-          <SelectRow
-            label="Lock in the background"
-            desc="Starts when you switch tabs or minimise the window"
-            value={settings.lockOnHiddenSeconds}
-            onChange={(v) => save({ lockOnHiddenSeconds: v })}
-            options={[
-              [0, 'Never'],
-              [10, '10 sec'],
-              [60, '1 min'],
-              [300, '5 min'],
-            ]}
-          />
-          <SelectRow
-            label="Clear copied secrets"
-            desc="Wipes passwords and codes from the clipboard"
-            value={settings.clipboardClearSeconds}
-            onChange={(v) => save({ clipboardClearSeconds: v })}
-            options={[
-              [10, '10 sec'],
-              [30, '30 sec'],
-              [60, '1 min'],
-              [120, '2 min'],
-              [0, 'Never'],
-            ]}
-          />
-        </div>
-      </Section>
-
-      {vaultStatus && credential.type === 'password' && <PinSection pin={vaultStatus.pin} credential={credential} onChanged={refreshStatus} />}
-
-      <Section title="Security audit" icon={<ShieldCheck size={17} />} size="narrow">
-        <div className="group">
-          <SelectRow
-            label="Flag passwords older than"
-            value={settings.outdatedDays}
-            onChange={(v) => save({ outdatedDays: v })}
-            options={[
-              [90, '3 months'],
-              [180, '6 months'],
-              [365, '1 year'],
-              [730, '2 years'],
-            ]}
-          />
-          <div className="setting-row">
-            <div>
-              <label htmlFor="breach-switch" className="setting-label">
-                Breach checking
-              </label>
-              <div className="setting-desc">Looks up a 5-character hash prefix on Have I Been Pwned. Your passwords are never sent.</div>
-            </div>
-            <Switch id="breach-switch" checked={settings.breachCheckEnabled} onChange={(v) => save({ breachCheckEnabled: v })} label="Breach checking" />
-          </div>
-        </div>
-      </Section>
-
-      <BrowserSection initial={browsers} connect={connectBrowser} onConnectDone={onConnectBrowserDone} />
-      <BackupSection credential={credential} onImported={onImported} />
-      <CategoriesSection categories={categories} onChanged={onCategoriesChanged} />
+    <>
+      <div className="settings-search">
+        <Search size={16} aria-hidden="true" />
+        <input
+          ref={search}
+          className="input"
+          type="search"
+          aria-label="Search settings"
+          placeholder="Search settings"
+          spellCheck={false}
+          data-autofocus
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            if (content.current) content.current.scrollTop = 0;
+          }}
+        />
+        {query && (
+          <IconButton label="Clear settings search" onClick={() => {
+            setQuery('');
+            if (content.current) content.current.scrollTop = 0;
+            search.current?.focus();
+          }}><X size={14} /></IconButton>
+        )}
       </div>
-    </div>
+      <div ref={content} className="dialog-body settings-content">
+        {!browsers ? <div className="settings-loading" role="status" aria-label="Loading settings"><Spinner /></div> : (
+          <VisibleSettings.Provider value={visible}>
+            {hasSearch && <span className="visually-hidden" role="status">{plural(visible.size, 'matching section')}</span>}
+            {!visible.size && (
+              <div className="settings-empty">
+                <h3>No matching settings</h3>
+                <p>Try a term like “theme”, “PIN”, or “backup”.</p>
+              </div>
+            )}
+            <Section section="appearance" title="Appearance">
+              <div className="group">
+                <div className="setting-row">
+                  <div>
+                    <div className="setting-label">Theme</div>
+                    <div className="setting-desc">Match your system, or always use light or dark.</div>
+                  </div>
+                  <ThemeToggle value={settings.appearance} onChange={(v) => save({ appearance: v })} />
+                </div>
+              </div>
+            </Section>
+
+            <Section section="icons" title="Icons" lede="Kinds that are off show as plain text rows. Logins also fetch website icons.">
+              <div className="icon-chips" role="group" aria-label="Show icons for">
+                {(Object.keys(TYPE_LABELS) as EntryType[]).map((type) => {
+                  const shown = !settings.hideIcons[type];
+                  return (
+                    <button
+                      key={type}
+                      type="button"
+                      className="icon-chip"
+                      aria-pressed={shown}
+                      onClick={() => save({ hideIcons: { ...settings.hideIcons, [type]: shown } })}
+                    >
+                      {shown && <Check size={13} aria-hidden="true" />}
+                      {TYPE_LABELS[type].many}
+                    </button>
+                  );
+                })}
+              </div>
+            </Section>
+
+            {vaultStatus && <CredentialSection credential={credential} onChanged={refreshStatus} />}
+            <Section section="locking" title="Locking">
+              <div className="group">
+                {vaultStatus && lockingRows.has('automatic') && <AutoUnlockRow status={vaultStatus} onChanged={updateVaultStatus} />}
+                {lockingRows.has('idle') && <SelectRow
+                  label="Lock after inactivity"
+                  value={settings.autoLockMinutes}
+                  onChange={(v) => save({ autoLockMinutes: v })}
+                  options={[
+                    [1, '1 min'],
+                    [5, '5 min'],
+                    [15, '15 min'],
+                    [30, '30 min'],
+                    [60, '1 hr'],
+                    [240, '4 hr'],
+                  ]}
+                />}
+                {lockingRows.has('background') && <SelectRow
+                  label="Lock in the background"
+                  desc="Starts when you switch tabs or minimise the window"
+                  value={settings.lockOnHiddenSeconds}
+                  onChange={(v) => save({ lockOnHiddenSeconds: v })}
+                  options={[
+                    [0, 'Never'],
+                    [10, '10 sec'],
+                    [60, '1 min'],
+                    [300, '5 min'],
+                  ]}
+                />}
+                {lockingRows.has('clipboard') && <SelectRow
+                  label="Clear copied secrets"
+                  desc="Wipes passwords and codes from the clipboard"
+                  value={settings.clipboardClearSeconds}
+                  onChange={(v) => save({ clipboardClearSeconds: v })}
+                  options={[
+                    [10, '10 sec'],
+                    [30, '30 sec'],
+                    [60, '1 min'],
+                    [120, '2 min'],
+                    [0, 'Never'],
+                  ]}
+                />}
+              </div>
+            </Section>
+
+            {vaultStatus && credential.type === 'password' && <PinSection pin={vaultStatus.pin} credential={credential} onChanged={refreshStatus} />}
+
+            <Section section="audit" title="Security audit">
+              <div className="group">
+                {auditRows.has('age') && <SelectRow
+                  label="Flag passwords older than"
+                  value={settings.outdatedDays}
+                  onChange={(v) => save({ outdatedDays: v })}
+                  options={[
+                    [90, '3 months'],
+                    [180, '6 months'],
+                    [365, '1 year'],
+                    [730, '2 years'],
+                  ]}
+                />}
+                {auditRows.has('breach') && <div className="setting-row">
+                  <div>
+                    <label htmlFor="breach-switch" className="setting-label">
+                      Breach checking
+                    </label>
+                    <div className="setting-desc">Looks up a 5-character hash prefix on Have I Been Pwned. Your passwords are never sent.</div>
+                  </div>
+                  <Switch id="breach-switch" checked={settings.breachCheckEnabled} onChange={(v) => save({ breachCheckEnabled: v })} label="Breach checking" />
+                </div>}
+              </div>
+            </Section>
+
+            <BrowserSection initial={browsers} connect={connectBrowser} onConnectDone={onConnectBrowserDone} />
+            {vaultStatus && <StorageSection storage={vaultStatus.storage} credential={vaultStatus.credential} onMoved={refreshStatus} />}
+            {vaultStatus && !vaultStatus.storage.isDefault && <SharingSection sync={sync} onMerged={onMerged} />}
+            <BackupSection credential={credential} onImported={onImported} />
+            <CategoriesSection categories={categories} onChanged={onCategoriesChanged} />
+            {!hasSearch && version && <footer className="settings-version">Keys {version}</footer>}
+          </VisibleSettings.Provider>
+        )}
+      </div>
+    </>
   );
 }
 
@@ -304,7 +369,7 @@ function SharingSection({ sync, onMerged }: { sync: SyncStatus | null; onMerged:
   }
 
   return (
-    <Section title="Your other devices" icon={<MonitorSmartphone size={17} />} size="narrow" lede="This file is shared through a synced folder. Keys picks up changes from your other computers on its own.">
+    <Section section="sharing" title="Your other devices" lede="This file is shared through a synced folder. Keys picks up changes from your other computers on its own.">
       <div className="group">
         {sync?.devices.length ? (
           sync.devices.map((d) => (
@@ -367,7 +432,7 @@ function StorageSection({ storage, credential, onMoved }: { storage: StorageInfo
   }
 
   return (
-    <Section title="Database" icon={<HardDrive size={17} />} size="wide" lede={`Keep the file anywhere: a folder, ${cloudFolders}.`}>
+    <Section section="storage" title="Database" lede={`Keep the file anywhere: a folder, ${cloudFolders}.`}>
       <div className="storage-file">
         <span className="storage-file-path" title={storage.path}>
           {/* Break long paths only after a slash, never inside a folder or file name. */}
@@ -668,23 +733,16 @@ function PinSection({ pin, credential, onChanged }: { pin: PinStatus | null; cre
   const complete = value.length === n && again === value && !isWeakPin(value) && master.length > 0;
 
   return (
-    <Section
-      icon={<Grid3x3 size={17} />}
-      size="narrow"
+    <Section section="pin"
       title="Unlock with a PIN"
       lede="A quick way back in after Keys auto-locks."
     >
       <div className="group">
         <div className="setting-row">
-          <div className="pin-summary">
-            <span className="tile-icon">
-              <Grid3x3 size={17} />
-            </span>
-            <div>
-              <div className="setting-label">{pin ? `On with a ${pin.length}-digit PIN` : 'Off'}</div>
-              <div className="setting-desc">
-                {pin ? (pin.available ? 'Ready the next time Keys locks' : 'Unlock once with your master password to use it again') : 'Use your master password every time'}
-              </div>
+          <div>
+            <div className="setting-label">{pin ? `On with a ${pin.length}-digit PIN` : 'Off'}</div>
+            <div className="setting-desc">
+              {pin ? (pin.available ? 'Ready the next time Keys locks' : 'Unlock once with your master password to use it again') : 'Use your master password every time'}
             </div>
           </div>
           <div className="row-buttons">
@@ -823,10 +881,8 @@ function CategoriesSection({ categories, onChanged }: { categories: Category[]; 
   }
 
   return (
-    <Section
+    <Section section="categories"
       title="Categories"
-      icon={<Folder size={17} />}
-      size="narrow"
       lede="Organise items into folders."
     >
       <div className="group">
@@ -978,7 +1034,7 @@ function CredentialSection({ credential, onChanged }: { credential: Credential; 
   const title = { password: 'Master password', pin: 'Unlock PIN', none: 'Unlock method' }[credential.type];
   const unprotected = credential.type === 'none';
   return (
-    <Section title={title} icon={<KeyRound size={17} />} size="narrow">
+    <Section section="credential" title={title}>
       <div className="group">
       <div className="setting-row">
         <div>
@@ -1188,7 +1244,7 @@ function BrowserSection({ initial, connect, onConnectDone }: { initial: BrowserP
   }
 
   return (
-    <Section title="Browser extension" icon={<Globe size={17} />} size="narrow" lede="Fill passwords in Chrome, Edge, Brave and other Chromium browsers.">
+    <Section section="browser" title="Browser extension" lede="Fill passwords in Chrome, Edge, Brave and other Chromium browsers.">
       <div className="group">
         {list?.map((b) => (
           <div className="setting-row" key={b.id}>
@@ -1265,7 +1321,7 @@ function BackupSection({ credential, onImported }: { credential: Credential; onI
     setOpen(which);
   };
   return (
-    <Section title="Backup" icon={<Archive size={17} />} size="narrow">
+    <Section section="backup" title="Backup">
       <div className="group">
         <div className="setting-row">
           <div>
