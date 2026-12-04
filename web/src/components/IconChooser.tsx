@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ImageUp, Search } from 'lucide-react';
 import { renderGlyph } from '../icon.ts';
@@ -8,7 +8,7 @@ import { Button, Dialog } from './ui.tsx';
 
 /**
  * Small dialog to give an item a built-in icon on a coloured tile, or to upload
- * an image instead. Reports a PNG data URL (or a File for uploads).
+ * an image instead. Reports a PNG data URL for a built-in icon.
  */
 export default function IconChooser({
   open,
@@ -20,12 +20,11 @@ export default function IconChooser({
   open: boolean;
   onClose: () => void;
   onPick: (icon: string) => void;
-  onUpload: (file: File) => void;
+  onUpload: () => void;
   /** Colour the icon is drawn in: the item's colour from the icon menu. */
   color: string;
 }) {
   const [query, setQuery] = useState('');
-  const file = useRef<HTMLInputElement>(null);
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -41,23 +40,9 @@ export default function IconChooser({
       className="dialog-icons"
       footer={
         <>
-          <Button variant="outline" icon={<ImageUp size={15} />} onClick={() => file.current?.click()} className="icon-chooser-upload">
+          <Button variant="outline" icon={<ImageUp size={15} />} onClick={onUpload} className="icon-chooser-upload">
             Upload image
           </Button>
-          <input
-            ref={file}
-            type="file"
-            hidden
-            accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = '';
-              if (f) {
-                onUpload(f);
-                onClose();
-              }
-            }}
-          />
           <Button variant="outline" onClick={onClose}>
             Cancel
           </Button>

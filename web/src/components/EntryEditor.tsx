@@ -4,7 +4,7 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, use
 const IconChooser = lazy(() => import('./IconChooser.tsx'));
 import type { CSSProperties, FormEvent, KeyboardEvent, MutableRefObject } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Eye, EyeOff, Globe, Pencil, Plus, Shapes, Sparkles, Star, Trash2, X } from 'lucide-react';
+import { Eye, EyeOff, Globe, ImageUp, Pencil, Plus, Shapes, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { api, ApiError, errorMessage } from '../api.ts';
 import { useConfirm, useSettings, useToast } from '../context.tsx';
 import { collapse } from '../motion.ts';
@@ -35,7 +35,9 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
   const [choosing, setChoosing] = useState(false);
   const [chooserLoaded, setChooserLoaded] = useState(false);
   const [busy, setBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const toast = useToast();
+  const chooseImage = () => fileInput.current?.click();
 
   const run = async (get: () => Promise<string>, done: string) => {
     setBusy(true);
@@ -64,12 +66,26 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
         setChooserLoaded(true);
         setChoosing(true);
       } },
+    { label: 'Upload image…', icon: <ImageUp size={15} />, onSelect: chooseImage },
     // Remove is for pictures only; a colour is cleared with the "no colour" swatch.
     ...(icon && icon !== 'none' && !icon.startsWith('tint:') ? [{ label: 'Remove', icon: <Trash2 size={15} />, danger: true, separatorBefore: true, onSelect: () => onChange('none') }] : []),
   ];
 
   return (
     <div className="icon-picker">
+      <input
+        ref={fileInput}
+        type="file"
+        hidden
+        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,image/x-icon"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (!file) return;
+          setChoosing(false);
+          void run(() => normalizeIcon(file), 'Icon added');
+        }}
+      />
       <Menu
         label="Item icon"
         align="start"
@@ -120,7 +136,7 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
             open={choosing}
             onClose={() => setChoosing(false)}
             onPick={(png) => onChange(png)}
-            onUpload={(f) => void run(async () => normalizeIcon(f), 'Icon added')}
+            onUpload={chooseImage}
             color={icon.startsWith('tint:') ? CATEGORY_COLORS[icon.slice(5) as CategoryColor] : '#52525b'}
           />
         </Suspense>
