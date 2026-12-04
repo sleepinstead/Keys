@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, CSSProperties, KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, animate, motion, useMotionValue, useSpring, useTransform, useVelocity } from 'motion/react';
@@ -267,26 +267,24 @@ export function SecretText({ value, className = '' }: { value: string; className
 // --------------------------------------------------------------- strength
 
 export function useStrength(password: string, userInputs: string[] = [], delay = 140): StrengthResult | null {
-  const [result, setResult] = useState<StrengthResult | null>(null);
   const inputsKey = userInputs.join('\u0000');
+  const revision = useMemo(() => Symbol(), [password, inputsKey]);
+  const [rated, setRated] = useState<{ revision: symbol; result: StrengthResult } | null>(null);
   useEffect(() => {
-    if (!password) {
-      setResult(null);
-      return;
-    }
+    if (!password) return;
     let cancelled = false;
     const t = window.setTimeout(() => {
       api
         .strength(password, inputsKey ? inputsKey.split('\u0000') : [])
-        .then((r) => !cancelled && setResult(r))
+        .then((result) => !cancelled && setRated({ revision, result }))
         .catch(() => {});
     }, delay);
     return () => {
       cancelled = true;
       window.clearTimeout(t);
     };
-  }, [password, inputsKey, delay]);
-  return result;
+  }, [password, inputsKey, delay, revision]);
+  return rated?.revision === revision ? rated.result : null;
 }
 
 export const STRENGTH_WORDS = ['Very weak', 'Weak', 'Fair', 'Strong', 'Very strong'];

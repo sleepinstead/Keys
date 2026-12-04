@@ -29,6 +29,7 @@ export class QuickUnlock {
   private wrapped: Buffer | null = null;
   private kdf: KdfParams | null = null;
   private busy = false;
+  private generation = 0;
   length = 0;
   attemptsLeft = 0;
 
@@ -38,10 +39,13 @@ export class QuickUnlock {
 
   async arm(dekIn: Buffer, pin: string): Promise<void> {
     // A copy taken now: the session's key can be wiped (locked) while the PIN key is derived.
+    const generation = ++this.generation;
     const dek = Buffer.from(dekIn);
     const kdf = newKdfParams();
-    const key = await deriveKey(pin, kdf);
+    let key: Buffer | undefined;
     try {
+      key = await deriveKey(pin, kdf);
+      if (generation !== this.generation) return;
       if (dek.every((b) => b === 0)) throw new HttpError(409, 'Keys locked while setting up the PIN. Unlock and try again.', 'LOCKED');
       this.disarm();
       this.wrapped = encrypt(key, dek, WRAP_AAD);
@@ -49,7 +53,7 @@ export class QuickUnlock {
       this.length = pin.length;
       this.attemptsLeft = MAX_PIN_ATTEMPTS;
     } finally {
-      key.fill(0);
+      key?.fill(0);
       dek.fill(0);
     }
   }
@@ -61,12 +65,12 @@ export class QuickUnlock {
     }
     if (this.busy) throw new HttpError(429, 'An unlock is already in progress');
     this.busy = true;
-    const kdf = this.kdf;
+    const { kdf, wrapped } = this;
     try {
       const key = await deriveKey(pin, kdf);
       try {
-        if (!this.wrapped) return null;
-        const dek = decrypt(key, this.wrapped, WRAP_AAD);
+        if (this.wrapped !== wrapped) return null;
+        const dek = decrypt(key, wrapped, WRAP_AAD);
         this.attemptsLeft = MAX_PIN_ATTEMPTS;
         return dek;
       } catch (err) {
@@ -83,6 +87,7 @@ export class QuickUnlock {
   }
 
   disarm(): void {
+    this.generation++;
     this.wrapped?.fill(0);
     this.wrapped = null;
     this.kdf = null;

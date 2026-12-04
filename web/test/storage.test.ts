@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_ID } from '../server/db.ts';
 import { normalizePath, Storage } from '../server/storage.ts';
@@ -75,6 +76,22 @@ test('files that are not Keys databases are refused without being changed', () =
   s.close();
 });
 
+test('an unrelated SQLite file at the built-in location is left intact', () => {
+  const file = at('unrelated-default.sqlite');
+  const other = new DatabaseSync(file);
+  other.exec('CREATE TABLE photos (id INTEGER); PRAGMA user_version = 1');
+  other.close();
+  const before = fs.readFileSync(file);
+  const s = new Storage({ defaultFile: file, pointerFile: null });
+  try {
+    assert.equal(s.info().available, false);
+    assert.equal(status(() => s.useDefault()), 400);
+    assert.deepEqual(fs.readFileSync(file), before);
+  } finally {
+    s.close();
+  }
+});
+
 test('create makes a new file; move copies everything and continues from the copy', () => {
   const s = new Storage(opts());
   s.store.setMeta('wrapped_key', 'secret-ciphertext');
@@ -113,6 +130,7 @@ test('a connected file that goes missing is reported, not replaced', () => {
 
 test('paths: ~, quotes and file:// URLs are accepted', () => {
   assert.equal(normalizePath('~/Keys.sqlite'), path.join(os.homedir(), 'Keys.sqlite'));
-  assert.equal(normalizePath("'/tmp/My Keys.sqlite'"), '/tmp/My Keys.sqlite');
-  assert.equal(normalizePath('file:///tmp/My%20Keys.sqlite'), '/tmp/My Keys.sqlite');
+  const file = at('My Keys.sqlite');
+  assert.equal(normalizePath(`'${file}'`), file);
+  assert.equal(normalizePath(pathToFileURL(file).href), file);
 });

@@ -85,7 +85,6 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(res.status, data?.error ?? `Request failed (${res.status})`, data?.code);
   }
   if (data?.sessionToken) writeToken(data.sessionToken);
-  if (path === '/lock') writeToken(null);
   return data as T;
 }
 
@@ -117,7 +116,11 @@ export const api = {
   removeAutoUnlock: () => request<VaultStatus>('DELETE', '/auto-unlock'),
   setPin: (pin: string, masterPassword: string) => request<{ pin: PinStatus }>('POST', '/pin', { pin, masterPassword }),
   removePin: () => request<{ pin: null }>('DELETE', '/pin'),
-  lock: () => request<{ ok: true }>('POST', '/lock'),
+  lock: () => {
+    const pending = request<{ ok: true }>('POST', '/lock');
+    writeToken(null);
+    return pending;
+  },
   ping: () => request<{ expiresAt: number }>('POST', '/session/ping'),
   siteIcon: (url: string) => request<{ icon: string }>('POST', '/tools/site-icon', { url }),
   strength: (password: string, userInputs: string[] = []) =>

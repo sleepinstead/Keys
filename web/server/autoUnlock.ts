@@ -51,15 +51,19 @@ export class AutoUnlock {
   }
 
   has(id: string | null): boolean {
-    return id !== null && typeof this.read()[id] === 'string';
+    return this.encodedKey(id) !== null;
   }
 
   /** A copy of the saved key (the caller owns it), or null. */
   get(id: string | null): Buffer | null {
-    const v = id ? this.read()[id] : undefined;
-    if (typeof v !== 'string') return null;
-    const key = Buffer.from(v, 'base64');
-    return key.length === 32 ? key : null;
+    const value = this.encodedKey(id);
+    return value === null ? null : Buffer.from(value, 'base64');
+  }
+
+  private encodedKey(id: string | null): string | null {
+    const value = id ? this.read()[id] : undefined;
+    // A 32-byte key is 43 base64 characters followed by one padding character.
+    return typeof value === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(value) ? value : null;
   }
 
   save(id: string, key: Buffer): void {

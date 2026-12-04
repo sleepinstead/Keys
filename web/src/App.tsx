@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
-import { api, errorMessage, LOCK_EVENT } from './api.ts';
+import { api, ApiError, LOCK_EVENT } from './api.ts';
 import { clearClipboardNow } from './clipboard.ts';
 import { ConfirmProvider, ToastProvider } from './context.tsx';
 import type { Appearance, VaultStatus } from '../shared/types.ts';
 import { captureBackdrop, hasBackdrop, LockScreen } from './components/LockScreen.tsx';
 import { StorageUnavailable } from './components/StorageDialog.tsx';
 import { VaultShell } from './components/VaultShell.tsx';
-import { ConnectionError, ErrorBoundary } from './components/ErrorScreen.tsx';
+import { ErrorBoundary } from './components/ErrorScreen.tsx';
 import { fade, viewTransition } from './motion.ts';
 
 let firstAppearance = true;
@@ -32,8 +32,16 @@ export function applyAppearance(a: Appearance, commit?: () => void) {
 }
 
 export function App() {
+  return (
+    <ErrorBoundary>
+      <AppContent />
+    </ErrorBoundary>
+  );
+}
+
+function AppContent() {
   const [status, setStatus] = useState<VaultStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   // Bumped on every lock so the vault UI fully unmounts and drops decrypted data.
   const [generation, setGeneration] = useState(0);
   const unlocked = useRef(false);
@@ -44,11 +52,13 @@ export function App() {
       const s = await api.status();
       applyAppearance(s.appearance);
       setStatus(s);
-      setError(null); // only now, so retrying doesn't blank the error screen
-      return true;
     } catch (err) {
-      setError(errorMessage(err));
-      return false;
+      // A top-level request lets the browser report a failed connection itself.
+      if (err instanceof ApiError && (err.status === 0 || (import.meta.env.DEV && err.status >= 500))) {
+        window.location.reload();
+        return;
+      }
+      setError(err instanceof Error ? err : new Error(String(err)));
     }
   }, []);
 
@@ -56,10 +66,9 @@ export function App() {
     void refresh();
   }, [refresh]);
 
-  // "Open without a PIN or password" (Settings): skip the lock screen whenever it would show.
-  // If the saved key no longer fits (another file, a new password), the lock screen shows as usual.
+  // Automatic unlock applies when opening Keys. After a lock, wait for the user to reopen it.
   const [autoFailed, setAutoFailed] = useState(false);
-  const autoOpening = !!status && status.initialized && !status.unlocked && status.autoUnlock && !autoFailed;
+  const autoOpening = generation === 0 && !!status && status.initialized && !status.unlocked && status.autoUnlock && !autoFailed;
   useEffect(() => {
     if (!autoOpening) return;
     let live = true;
@@ -70,7 +79,7 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [autoOpening, generation]);
+  }, [autoOpening, status?.storage.path]);
 
   useEffect(() => {
     const onLocked = () => {
@@ -96,23 +105,19 @@ export function App() {
   }, [refresh]);
 
   const lock = useCallback(() => {
-    void api
-      .lock()
-      .catch(() => {})
-      .finally(() => window.dispatchEvent(new Event(LOCK_EVENT)));
+    void api.lock().catch(() => {});
+    window.dispatchEvent(new Event(LOCK_EVENT));
   }, []);
 
   const updateUnlockStatus = useCallback(({ credential, autoUnlock, pin }: VaultStatus) => {
     setStatus((current) => current?.unlocked ? { ...current, credential, autoUnlock, pin } : current);
   }, []);
 
+  if (error) throw error;
+
   let screen;
   if (!status) {
-    screen = error ? (
-      <motion.div key="error" className="screen" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={fade.exit}>
-        <ConnectionError detail={error} onRetry={refresh} />
-      </motion.div>
-    ) : null;
+    screen = null;
   } else if (!status.storage.available) {
     screen = (
       <motion.div key={`storage-${generation}`} className="screen" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={fade.exit}>
@@ -154,14 +159,12 @@ export function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <ErrorBoundary>
-        <ToastProvider>
-          <ConfirmProvider>
-            {/* Screens are fixed layers: the new one crossfades over the old. */}
-            <AnimatePresence>{screen}</AnimatePresence>
-          </ConfirmProvider>
-        </ToastProvider>
-      </ErrorBoundary>
+      <ToastProvider>
+        <ConfirmProvider>
+          {/* Screens are fixed layers: the new one crossfades over the old. */}
+          <AnimatePresence>{screen}</AnimatePresence>
+        </ConfirmProvider>
+      </ToastProvider>
     </MotionConfig>
   );
 }

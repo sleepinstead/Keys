@@ -514,7 +514,7 @@ function AutoUnlockRow({ status, onChanged }: { status: VaultStatus; onChanged: 
           <label htmlFor="setting-auto-unlock" className="setting-label">
             Open without a {name}
           </label>
-          <div className="setting-desc">Skips the lock screen on this computer. Anyone using it can see your passwords.</div>
+          <div className="setting-desc">Unlocks when you open Keys on this computer. After locking, you can reopen it in one click.</div>
         </div>
         <Switch id="setting-auto-unlock" checked={status.autoUnlock} onChange={(v) => (v ? setAsking(true) : void turnOff())} label={`Open without a ${name}`} />
       </div>
@@ -523,7 +523,7 @@ function AutoUnlockRow({ status, onChanged }: { status: VaultStatus; onChanged: 
         onClose={close}
         size="sm"
         title={`Open without a ${name}?`}
-        description={`Keys will open on this computer without asking. Copies of the database elsewhere still need your ${name}.`}
+        description={`Anyone using Keys on this computer can reopen it. Copies of the database elsewhere still need your ${name}.`}
         footer={
           <>
             <Button variant="ghost" onClick={close}>

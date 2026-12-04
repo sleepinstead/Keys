@@ -129,9 +129,14 @@ export class Store {
     this.file = file;
     if (file === DB_FILE) fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     this.conn = Store.connect(file);
-    this.migrate();
-    if ((this.db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id !== APP_ID) {
-      this.db.exec(`PRAGMA application_id = ${APP_ID}`);
+    try {
+      Store.migrate(this.conn);
+      if ((this.db.prepare('PRAGMA application_id').get() as { application_id: number }).application_id !== APP_ID) {
+        this.db.exec(`PRAGMA application_id = ${APP_ID}`);
+      }
+    } catch (err) {
+      this.conn.close();
+      throw err;
     }
     if (file !== ':memory:') {
       try {
@@ -148,14 +153,19 @@ export class Store {
     const db = new DatabaseSync(file, { timeout: 5000 });
     // Rollback journal rather than WAL: committed data lives only in the .sqlite file,
     // with no persistent -wal/-shm side files (which sync services handle badly).
-    db.exec(`
-      PRAGMA journal_mode = DELETE;
-      PRAGMA synchronous = FULL;
-      PRAGMA fullfsync = ON;
-      PRAGMA foreign_keys = ON;
-      PRAGMA secure_delete = ON;
-    `);
-    return db;
+    try {
+      db.exec(`
+        PRAGMA journal_mode = DELETE;
+        PRAGMA synchronous = FULL;
+        PRAGMA fullfsync = ON;
+        PRAGMA foreign_keys = ON;
+        PRAGMA secure_delete = ON;
+      `);
+      return db;
+    } catch (err) {
+      db.close();
+      throw err;
+    }
   }
 
   // ------------------------------------------------------------- shared files
@@ -192,17 +202,17 @@ export class Store {
   refresh(): boolean {
     if (this.file === ':memory:' || this.conn.isTransaction) return false;
     if (!this.changedOnDisk()) return false;
-    let next: DatabaseSync;
+    let next: DatabaseSync | undefined;
     try {
       next = Store.connect(this.file);
       next.prepare('SELECT count(*) FROM meta').get(); // a half-synced file fails here: keep the old one
+      Store.migrate(next); // the other computer may run an older Keys
     } catch {
+      next?.close();
       return false;
     }
     this.conn.close();
     this.conn = next;
-    this.remember(); // first: migrating saves, and a save checks for changes again
-    this.migrate(); // the other computer may run an older Keys
     this.remember();
     this.revision++;
     this.onReload?.();
@@ -243,27 +253,33 @@ export class Store {
     this.db.prepare('VACUUM INTO ?').run(file);
   }
 
-  private migrate(): void {
-    const version = (this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+  private static migrate(db: DatabaseSync): void {
+    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
+    if (version > MIGRATIONS.length) throw new Error('That database was made by a newer version of Keys');
     for (let v = version; v < MIGRATIONS.length; v++) {
-      this.transaction(() => {
-        this.db.exec(MIGRATIONS[v]!);
-        this.db.exec(`PRAGMA user_version = ${v + 1}`);
+      Store.runTransaction(db, () => {
+        db.exec(MIGRATIONS[v]!);
+        db.exec(`PRAGMA user_version = ${v + 1}`);
       });
     }
   }
 
   transaction<T>(fn: () => T): T {
     this.refresh();
-    this.db.exec('BEGIN IMMEDIATE');
+    const result = Store.runTransaction(this.db, fn);
+    this.remember();
+    return result;
+  }
+
+  private static runTransaction<T>(db: DatabaseSync, fn: () => T): T {
+    db.exec('BEGIN IMMEDIATE');
     try {
       const result = fn();
-      this.db.exec('COMMIT');
-      this.remember();
+      db.exec('COMMIT');
       return result;
     } catch (err) {
       // SQLite may already have rolled back (disk full, I/O error); don't hide the real error.
-      if (this.db.isTransaction) this.db.exec('ROLLBACK');
+      if (db.isTransaction) db.exec('ROLLBACK');
       throw err;
     }
   }

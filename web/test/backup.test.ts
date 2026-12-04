@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Store } from '../server/db.ts';
-import { exportVault, importVault } from '../server/importExport.ts';
+import { exportVault, importVault, parseCsv } from '../server/importExport.ts';
 import { sanitizeEntryInput } from '../server/validate.ts';
 import { Vault } from '../server/vault.ts';
 
@@ -78,4 +78,51 @@ test('an export can include only some kinds of item', async () => {
   await importVault(b, () => other, file.content);
   assert.deepEqual(b.listEntries(other).map((e) => e.type).sort(), ['apiKey', 'login']);
   await assert.rejects(exportVault(a, key, 'csv', undefined, ['recovery']), /no items/);
+});
+
+test('a backup restores same-name notes and recovery items without dropping their distinct contents', async () => {
+  const a = await fresh();
+  const b = await fresh();
+  try {
+    for (const notes of ['first note', 'second note']) {
+      a.vault.createEntry(a.key, sanitizeEntryInput({ type: 'note', title: 'Personal', notes }));
+    }
+    for (const codes of ['first recovery code', 'second recovery code']) {
+      a.vault.createEntry(a.key, sanitizeEntryInput({ type: 'recovery', title: 'Service', codes }));
+    }
+    for (const value of ['first answer', 'second answer']) {
+      a.vault.createEntry(a.key, sanitizeEntryInput({
+        type: 'login', title: 'Same login', username: 'same user', password: 'same password',
+        customFields: [{ label: 'Answer', value, hidden: true }],
+      }));
+    }
+    const file = await exportVault(a.vault, a.key, 'json');
+    assert.equal((await importVault(b.vault, () => b.key, file.content)).imported, 6);
+    assert.equal((await importVault(b.vault, () => b.key, file.content)).skipped, 6);
+  } finally {
+    a.store.close();
+    b.store.close();
+  }
+});
+
+test('CSV keeps literal quotes inside unquoted fields and checks the last column', () => {
+  assert.deepEqual(parseCsv('name,password\nExample,p"ass\n'), [['name', 'password'], ['Example', 'p"ass']]);
+  assert.throws(() => parseCsv(Array(201).fill('x').join(',')), /too many columns/i);
+});
+
+test('malformed and encrypted Bitwarden files return readable import errors', async () => {
+  const { vault, store, key } = await fresh();
+  try {
+    await assert.rejects(
+      importVault(vault, () => key, JSON.stringify({ encrypted: true, passwordProtected: true, data: 'encrypted' })),
+      /Encrypted Bitwarden exports/,
+    );
+    await assert.rejects(
+      importVault(vault, () => key, JSON.stringify({ encrypted: false, folders: {}, items: [null] })),
+      /invalid Bitwarden format/i,
+    );
+    assert.equal(vault.listEntries(key).length, 0);
+  } finally {
+    store.close();
+  }
 });

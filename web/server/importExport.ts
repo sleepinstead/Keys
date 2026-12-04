@@ -2,7 +2,7 @@ import { decryptJson, deriveKey, DecryptionError, encryptJson, isValidKdf, newKd
 import { HttpError, sanitizeEntryInput } from './validate.ts';
 import type { Vault } from './vault.ts';
 import { ENTRY_TYPES } from '../shared/types.ts';
-import type { CustomField, EntryType, ExportFormat, ExportResult, ImportResult } from '../shared/types.ts';
+import type { CustomField, EntryInput, EntryType, ExportFormat, ExportResult, ImportResult } from '../shared/types.ts';
 
 // Kept from the app's original name: it is bound into every encrypted export, so changing it
 // would make older backups unreadable.
@@ -112,11 +112,11 @@ export function parseCsv(text: string): string[][] {
           i++;
         } else quoted = false;
       } else field += c;
-    } else if (c === '"') quoted = true;
+    } else if (c === '"' && field === '') quoted = true;
     else if (c === ',') {
       row.push(field);
       field = '';
-      if (row.length > MAX_CSV_FIELDS) throw new HttpError(400, 'This CSV has too many columns');
+      if (row.length >= MAX_CSV_FIELDS) throw new HttpError(400, 'This CSV has too many columns');
     } else if (c === '\n' || c === '\r') {
       if (c === '\r' && src[i + 1] === '\n') i++;
       row.push(field);
@@ -130,6 +130,7 @@ export function parseCsv(text: string): string[][] {
   if (field !== '' || row.length > 0) {
     row.push(field);
     rows.push(row);
+    if (rows.length > MAX_CSV_ROWS) throw new HttpError(400, 'This CSV has too many rows');
   }
   return rows.filter((r) => r.some((v) => v.trim() !== ''));
 }
@@ -213,7 +214,6 @@ function fromCsv(text: string): PortableEntry[] {
 // ----------------------------------------------------------- Bitwarden
 
 interface BitwardenExport {
-  encrypted?: boolean;
   folders?: { id: string; name: string }[];
   items?: {
     type: number;
@@ -227,10 +227,10 @@ interface BitwardenExport {
 }
 
 function fromBitwarden(data: BitwardenExport): PortableEntry[] {
-  if (data.encrypted) throw new HttpError(400, 'Encrypted Bitwarden exports are not supported; export as unencrypted JSON');
-  const folders = new Map((data.folders ?? []).map((f) => [f.id, f.name]));
+  if (data.folders != null && !Array.isArray(data.folders)) throw new HttpError(400, 'Invalid Bitwarden format: expected a folder list');
+  const folders = new Map((data.folders ?? []).filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string').map((f) => [f.id, f.name]));
   return (data.items ?? [])
-    .filter((i) => i.type === 1 || i.type === 2)
+    .filter((i) => i && (i.type === 1 || i.type === 2))
     .map((i) => ({
       type: i.type === 2 ? 'note' : 'login',
       title: i.name || 'Imported item',
@@ -241,7 +241,7 @@ function fromBitwarden(data: BitwardenExport): PortableEntry[] {
       codes: '',
       category: (i.folderId && folders.get(i.folderId)) || null,
       favorite: Boolean(i.favorite),
-      customFields: (i.fields ?? []).map((f) => ({
+      customFields: (Array.isArray(i.fields) ? i.fields : []).filter((f) => f && typeof f === 'object').map((f) => ({
         id: '',
         label: f.name ?? '',
         value: f.value ?? '',
@@ -335,6 +335,7 @@ async function parseImport(content: string, password?: string): Promise<{ source
   if (json.format === 'keys-plain' || json.format === 'vaultx-plain') {
     return { source: 'Keys JSON', data: json as unknown as PortableVault };
   }
+  if (json.encrypted === true) throw new HttpError(400, 'Encrypted Bitwarden exports are not supported; export as unencrypted JSON');
   if (Array.isArray(json.items)) {
     return { source: 'Bitwarden JSON', data: { categories: [], entries: fromBitwarden(json as BitwardenExport) } };
   }
@@ -350,13 +351,15 @@ export async function importVault(
 ): Promise<ImportResult> {
   const { source, data } = await parseImport(content, password);
   const key = getKey();
-  if (!Array.isArray(data.entries)) throw new HttpError(400, 'Import file has no entries');
+  if (!Array.isArray(data?.entries)) throw new HttpError(400, 'Import file has no entries');
   if (data.entries.length > 100_000) throw new HttpError(413, 'That file has more than 100,000 items. Split it and import each part.');
   if (Array.isArray(data.categories) && data.categories.length > 1000) throw new HttpError(413, 'That file has more than 1,000 categories');
   if (Array.isArray(data.icons) && data.icons.length > 100_000) throw new HttpError(413, 'That file has more than 100,000 icons');
 
-  const fingerprint = (e: { type: string; title: string; username: string; password: string; url: string }) =>
-    JSON.stringify([e.type, e.title.trim(), e.username.trim(), e.password, e.url.trim()]);
+  const fingerprint = (e: EntryInput) => JSON.stringify([
+    e.type, e.title.trim(), e.username.trim(), e.password, e.url.trim(), e.notes, e.codes,
+    e.customFields.map(({ label, value, hidden }) => [label, value, hidden]),
+  ]);
   const existing = new Set(vault.listEntries(key).map(fingerprint));
 
   let imported = 0;

@@ -194,7 +194,19 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   api.post('/storage/move', json, async (req, res) => {
     keyFor(req);
     await requireCurrent(req);
+    keyFor(req, false);
+    const hadAuto = auto.has(autoId());
     storage.move(req.body?.path);
+    const movedId = hadAuto ? autoId() : null;
+    const liveKey = sessions.authorize(tokenOf(req), false);
+    if (movedId && liveKey) {
+      try {
+        // The old database still exists, so keep its saved key and register the copy too.
+        auto.save(movedId, liveKey);
+      } catch (err) {
+        console.warn('Could not carry automatic unlock to the moved database:', err instanceof Error ? err.name : 'unknown');
+      }
+    }
     res.json(status(req));
   });
 
@@ -300,8 +312,8 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     res.json({ pin: null });
   });
 
-  api.post('/lock', (_req, res) => {
-    sessions.lock();
+  api.post('/lock', (req, res) => {
+    if (sessions.authorize(tokenOf(req), false)) sessions.lock();
     res.json({ ok: true });
   });
 
@@ -535,23 +547,26 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     const before = autoId();
     const hadAuto = auto.has(before);
     const key = await vault.changePassword(current, next, credential);
-    if (hadAuto) {
-      auto.remove(before);
-      const after = autoId();
-      if (after && currentType !== 'none' && credential.type !== 'none') auto.save(after, key);
-    }
-    try {
-      keyFor(req, false); // the session may have locked meanwhile: then the new password is simply needed next time
-    } catch (err) {
-      key.fill(0);
-      quick.disarm();
-      throw err;
-    }
-    // The quick-unlock PIN wrapped the old key: wrap the new one instead.
+    // The database already uses the new key. Update the session before deriving a quick-unlock key.
     quick.disarm();
     const pin = vault.readPin(key);
-    if (pin) await quick.arm(key, pin);
-    sessions.rekey(key);
+    if (hadAuto) {
+      try {
+        auto.remove(before);
+        const after = autoId();
+        if (after && currentType !== 'none' && credential.type !== 'none') auto.save(after, key);
+      } catch (err) {
+        console.warn('Could not update automatic unlock after changing the credential:', err instanceof Error ? err.name : 'unknown');
+      }
+    }
+    // If the session locked while the credential was changing, keep it locked and report the saved change.
+    if (sessions.authorize(tokenOf(req), false)) {
+      sessions.rekey(key);
+      if (pin) await quick.arm(key, pin);
+    } else {
+      sessions.lock(); // an intervening unlock would still have been using the previous key
+      key.fill(0);
+    }
     res.json({ ok: true, credential: vault.credential(), pin: pinStatus() });
   });
 

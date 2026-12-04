@@ -11,8 +11,10 @@ createRoot(document.getElementById('root')!).render(
   </StrictMode>,
 );
 
+// Let a previously installed Keys worker retire itself as soon as the app is reachable.
 if ('serviceWorker' in navigator) {
-  void navigator.serviceWorker.register('/keys-offline.js').catch(() => {
-    // Keys can run normally when the browser does not permit an offline page.
-  });
+  void navigator.serviceWorker.getRegistration().then((registration) => {
+    const worker = registration?.active ?? registration?.waiting ?? registration?.installing;
+    if (worker?.scriptURL === new URL('/keys-offline.js', location.origin).href) return registration?.update();
+  }).catch(() => {});
 }

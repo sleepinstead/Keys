@@ -106,6 +106,13 @@ test('opening without a password: off by default, needs the password to turn on,
   assert.equal(opened.body.unlocked, true);
   assert.equal((await call('GET', '/entries')).status, 200);
 
+  const file = path.join(process.env.HOME!, 'moved-with-auto-unlock.sqlite');
+  const moved = await call('POST', '/storage/move', { path: file, current: MASTER });
+  assert.equal(moved.status, 200);
+  assert.equal(moved.body.autoUnlock, true);
+  await call('POST', '/lock');
+  assert.equal((await call('POST', '/unlock/auto')).status, 200);
+
   // A new password re-files the saved key under the new one.
   assert.equal((await call('POST', '/account/change-password', { current: MASTER, next: NEXT })).status, 200);
   await call('POST', '/lock');
@@ -115,4 +122,15 @@ test('opening without a password: off by default, needs the password to turn on,
   assert.equal(off.body.autoUnlock, false);
   await call('POST', '/lock');
   assert.equal((await call('POST', '/unlock/auto')).status, 401);
+});
+
+test('a lock from an old app tab does not lock a newer session', async () => {
+  const original = (await call('POST', '/setup', { password: MASTER })).body.sessionToken;
+  const replacement = (await call('POST', '/unlock', { password: MASTER })).body.sessionToken;
+  token = original;
+  assert.equal((await call('POST', '/lock')).status, 200);
+  token = replacement;
+  assert.equal((await call('GET', '/status')).body.unlocked, true);
+  assert.equal((await call('POST', '/lock')).status, 200);
+  assert.equal((await call('GET', '/status')).body.unlocked, false);
 });

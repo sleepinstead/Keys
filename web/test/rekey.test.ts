@@ -8,6 +8,7 @@ import type { Server } from 'node:http';
 import { createApp } from '../server/app.ts';
 import { decrypt, DecryptionError, encrypt } from '../server/crypto.ts';
 import { Store } from '../server/db.ts';
+import { QuickUnlock } from '../server/pin.ts';
 import { categoryAad, entryAad, Vault } from '../server/vault.ts';
 import type { EntryInput } from '../shared/types.ts';
 
@@ -154,4 +155,67 @@ test('a password change made on another computer locks this one', async () => {
     close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('a vault file that disappears is reported on the first status check and relocks on recovery', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keys-missing-'));
+  const file = path.join(dir, 'Keys.sqlite');
+  const moved = path.join(dir, 'Moved.sqlite');
+  const { go, close } = await serve(file);
+  try {
+    assert.equal((await go('POST', '/setup', { password: MASTER })).status, 200);
+    const item = (await go('POST', '/entries', login('Saved', 'secret'))).body;
+    fs.renameSync(file, moved);
+    const missing = await go('GET', '/status');
+    assert.equal(missing.status, 200);
+    assert.equal(missing.body.storage.available, false);
+    assert.equal(missing.body.unlocked, false);
+    const retry = await go('POST', '/storage/retry');
+    assert.equal(retry.status, 503);
+    assert.equal(fs.existsSync(file), false);
+    fs.renameSync(moved, file);
+    assert.equal((await go('POST', '/storage/retry')).body.unlocked, false);
+    assert.equal((await go('GET', `/entries/${item.id}`)).status, 401);
+    assert.equal((await go('POST', '/unlock', { password: MASTER })).status, 200);
+    assert.equal((await go('GET', `/entries/${item.id}`)).body.password, 'secret');
+  } finally {
+    close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an in-flight password change cannot replace credentials rotated by a synced copy', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'keys-rekey-race-'));
+  const file = path.join(dir, 'Keys.sqlite');
+  const incoming = path.join(dir, 'Incoming.sqlite');
+  const store = new Store(file);
+  try {
+    const vault = new Vault(store);
+    const key = await vault.setup(MASTER);
+    const item = vault.createEntry(key, login('Saved', 'secret'));
+    store.copyTo(incoming);
+    const other = new Store(incoming);
+    try {
+      (await new Vault(other).changePassword(MASTER, NEXT)).fill(0);
+    } finally {
+      other.close();
+    }
+
+    const local = vault.changePassword(MASTER, 'different-local-password');
+    fs.renameSync(incoming, file);
+    await assert.rejects(local, /database changed/i);
+    assert.equal(vault.getEntry(await vault.unlock(NEXT), item.id).password, 'secret');
+  } finally {
+    store.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('removing quick unlock while the PIN is being prepared keeps it disabled', async () => {
+  const quick = new QuickUnlock();
+  const arming = quick.arm(Buffer.alloc(32, 1), '4829');
+  quick.disarm();
+  await arming;
+  assert.equal(quick.armed, false);
+  assert.equal(quick.attemptsLeft, 0);
 });

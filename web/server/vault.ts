@@ -149,17 +149,26 @@ export class Vault {
   }
 
   private async unwrap(password: string): Promise<Buffer | null> {
-    const kdf: unknown = JSON.parse(this.store.getMeta('kdf')!);
+    const store = this.store;
+    const kdf: unknown = JSON.parse(store.getMeta('kdf')!);
     if (!isValidKdf(kdf)) throw new HttpError(400, 'This database has invalid key settings');
-    const wrapped = Buffer.from(this.store.getMeta('wrapped_key')!, 'base64');
+    const wrapped = store.getMeta('wrapped_key');
+    if (wrapped === null) throw new HttpError(409, 'Setup isn’t finished yet');
     const kek = await deriveKey(password, kdf);
     try {
-      return decrypt(kek, wrapped, DEK_AAD);
+      this.assertSameVault(store, wrapped);
+      return decrypt(kek, Buffer.from(wrapped, 'base64'), DEK_AAD);
     } catch (err) {
       if (err instanceof DecryptionError) return null;
       throw err;
     } finally {
       kek.fill(0);
+    }
+  }
+
+  private assertSameVault(store: Store, wrapped: string | null): void {
+    if (this.store !== store || store.getMeta('wrapped_key') !== wrapped) {
+      throw new HttpError(409, 'The database changed meanwhile. Try again.');
     }
   }
 
@@ -199,6 +208,7 @@ export class Vault {
    */
   async changePassword(current: string, next: string, credential: Credential = { type: 'password' }): Promise<Buffer> {
     const store = this.store;
+    const previousWrapped = store.getMeta('wrapped_key');
     return this.oneGuessAtATime(async () => {
       const oldDek = await this.unwrap(current);
       if (!oldDek) {
@@ -213,8 +223,9 @@ export class Vault {
       try {
         kek = await deriveKey(next, kdf);
         const wrapped = encrypt(kek, dek, DEK_AAD);
-        if (this.store !== store) throw new HttpError(409, 'The database changed meanwhile. Nothing was changed.');
+        this.assertSameVault(store, previousWrapped);
         store.transaction(() => {
+          this.assertSameVault(store, previousWrapped);
           // Re-read inside the transaction: nothing written meanwhile is left under the old key.
           for (const table of ['entries', 'categories'] as const) {
             const aad = table === 'entries' ? entryAad : categoryAad;

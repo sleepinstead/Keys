@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { configDir, DB_FILE, inspectDatabase, Store } from './db.ts';
 
 export { configDir };
@@ -24,13 +25,13 @@ export function normalizePath(raw: unknown): string {
   let p = raw.trim().replace(/^(['"])(.*)\1$/, '$2');
   if (p.startsWith('file://')) {
     try {
-      p = decodeURIComponent(new URL(p).pathname);
+      p = fileURLToPath(p);
     } catch {
       throw new HttpError(400, 'That location isn’t valid');
     }
   }
-  if (p === '~' || p.startsWith('~/')) p = path.join(os.homedir(), p.slice(1));
-  if (!path.isAbsolute(p)) throw new HttpError(400, 'Use the full location, starting with / or ~/');
+  if (p === '~' || p.startsWith('~/') || (process.platform === 'win32' && p.startsWith('~\\'))) p = path.join(os.homedir(), p.slice(1));
+  if (!path.isAbsolute(p)) throw new HttpError(400, 'Use the full path to the database file');
   if (p.length > 4096 || p.includes('\0')) throw new HttpError(400, 'That location isn’t valid');
   return path.normalize(p);
 }
@@ -89,16 +90,17 @@ export class Storage {
 
   /** The open database. Throws a clear 503 when the file can't be reached (e.g. a cloud folder that isn't synced). */
   get store(): Store {
-    if (this.current?.vanished()) {
-      this.current.close();
-      this.current = null;
-      this.error = 'The database file is missing. It may have been moved, deleted, or still be syncing';
-    }
-    if (!this.current) throw new HttpError(503, this.error ?? 'The database isn’t available', NO_DB);
+    if (!this.available || !this.current) throw new HttpError(503, this.error ?? 'The database isn’t available', NO_DB);
     return this.current;
   }
 
   get available(): boolean {
+    if (this.current?.vanished()) {
+      this.current.close();
+      this.current = null;
+      this.error = 'The database file is missing. It may have been moved, deleted, or still be syncing';
+      this.reloadListeners.forEach((fn) => fn());
+    }
     return this.current !== null;
   }
 
@@ -121,7 +123,7 @@ export class Storage {
 
   /** Tries the current file again (after iCloud finishes downloading it, say). */
   retry(): StorageInfo {
-    if (!this.current) this.open();
+    if (!this.available) this.open(false);
     if (!this.current) throw new HttpError(503, this.error!, NO_DB);
     return this.info();
   }
@@ -172,6 +174,13 @@ export class Storage {
 
   /** Back to the default file inside the app folder. */
   useDefault(): StorageInfo {
+    if (this.defaultFile !== ':memory:' && fs.existsSync(this.defaultFile)) {
+      try {
+        inspectDatabase(this.defaultFile);
+      } catch (err) {
+        throw new HttpError(400, err instanceof Error ? err.message : 'The built-in database can’t be used');
+      }
+    }
     this.switchTo(this.defaultFile);
     return this.info();
   }
@@ -209,11 +218,11 @@ export class Storage {
     return file;
   }
 
-  private open(): void {
+  private open(createDefault = true): void {
     this.current = null;
     this.error = null;
     try {
-      if (this.file !== this.defaultFile) inspectDatabase(this.file);
+      if (!createDefault || this.file !== this.defaultFile || fs.existsSync(this.file)) inspectDatabase(this.file);
       this.current = new Store(this.file);
     } catch (err) {
       this.error =

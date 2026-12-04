@@ -528,6 +528,13 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
 
           {statusBlock}
 
+          {status.autoUnlock && (
+            <button type="button" className="text-btn lock-switch" disabled={locked || waitSeconds > 0} onClick={() => void attempt(api.unlockAuto)}>
+              <LockOpen size={14} />
+              Open without a {CREDENTIAL_NAMES[vaultKind]}
+            </button>
+          )}
+
           {!creating && vaultKind === 'password' && quick?.available && (
             <button
               type="button"

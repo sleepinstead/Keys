@@ -6,6 +6,7 @@ const statusPill = document.getElementById('status');
 const lockButton = document.getElementById('lock');
 const openButton = document.getElementById('open-app');
 let pollTimer = null;
+let renderId = 0;
 
 // Lucide icons, the same set the app uses. Static markup only.
 const ICONS = {
@@ -129,7 +130,7 @@ function offline(state) {
   );
 }
 
-function unpaired(state) {
+function unpaired(state, id) {
   const error = h('p', { class: 'error', role: 'alert' });
   if (!state.pairing) {
     return hero(
@@ -145,12 +146,15 @@ function unpaired(state) {
           {
             type: 'button',
             class: 'btn btn-primary btn-lg btn-block',
-            onClick: async () => {
+            onClick: async (event) => {
+              const button = event.currentTarget;
+              button.disabled = true;
               try {
                 await ask('keys:pair');
                 void render();
               } catch (err) {
                 error.textContent = err.message;
+                button.disabled = false;
               }
             },
           },
@@ -161,14 +165,20 @@ function unpaired(state) {
     );
   }
   const code = state.pairing.code;
-  pollTimer = setInterval(async () => {
+  const poll = async () => {
     try {
       const { status } = await ask('keys:pair-poll');
-      if (status !== 'pending') void render();
+      if (id !== renderId) return;
+      if (status !== 'pending') {
+        void render();
+        return;
+      }
     } catch {
-      /* try again next tick */
+      // Retry after this request finishes, without overlapping it.
     }
-  }, 1500);
+    if (id === renderId) pollTimer = setTimeout(poll, 1500);
+  };
+  pollTimer = setTimeout(poll, 1500);
   const cells = [...code].map((c) => h('span', { class: 'code-cell' }, c));
   return hero(
     'link',
@@ -482,30 +492,34 @@ function failure(message) {
 }
 
 async function render(retried = false) {
-  clearInterval(pollTimer);
+  const id = ++renderId;
+  clearTimeout(pollTimer);
   let state;
   try {
     state = await ask('keys:state');
   } catch (err) {
     state = { state: 'error', error: err.message };
   }
+  if (id !== renderId) return;
+  let content;
+  try {
+    if (state.state === 'offline') content = offline(state);
+    else if (state.state === 'unpaired') content = unpaired(state, id);
+    else if (state.state === 'locked') content = locked(state);
+    else if (state.state === 'unlocked') content = await unlocked(state);
+    else throw new Error(state.error ?? 'Something went wrong');
+  } catch (err) {
+    if (id !== renderId) return;
+    // Keys locked (or the connection was removed) while this was loading: show that instead.
+    if (!retried && (err.code === 'LOCKED' || err.code === 'NOT_PAIRED')) return render(true);
+    content = failure(err.message);
+  }
+  if (id !== renderId) return;
   const known = state.state === 'unlocked' || state.state === 'locked';
   statusPill.hidden = !known;
   statusPill.textContent = state.state === 'unlocked' ? 'Unlocked' : 'Locked';
   statusPill.toggleAttribute('data-on', state.state === 'unlocked');
   lockButton.hidden = state.state !== 'unlocked';
-  let content;
-  try {
-    if (state.state === 'offline') content = offline(state);
-    else if (state.state === 'unpaired') content = unpaired(state);
-    else if (state.state === 'locked') content = locked(state);
-    else if (state.state === 'unlocked') content = await unlocked(state);
-    else throw new Error(state.error ?? 'Something went wrong');
-  } catch (err) {
-    // Keys locked (or the connection was removed) while this was loading: show that instead.
-    if (!retried && (err.code === 'LOCKED' || err.code === 'NOT_PAIRED')) return render(true);
-    content = failure(err.message);
-  }
   view.replaceChildren(content);
   view.querySelector('[autofocus]')?.focus();
 }

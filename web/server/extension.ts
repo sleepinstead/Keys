@@ -226,7 +226,9 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
     for (const [id, p] of pending) if (p.origin === origin && p.status === 'pending') pending.delete(id);
     if (pending.size >= MAX_PENDING) throw new HttpError(429, 'Too many connection requests. Try again in a few minutes');
     const requestId = randomId();
-    const code = newCode();
+    const codesInUse = new Set([...pending.values()].map((p) => p.code));
+    let code = newCode();
+    while (codesInUse.has(code)) code = newCode();
     pending.set(requestId, { code, origin, name: cleanName(req.body?.name), createdAt: Date.now(), status: 'pending' });
     res.json({ requestId, code, expiresAt: Date.now() + PAIR_TTL_MS, appUrl });
   });
