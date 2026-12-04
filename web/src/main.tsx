@@ -10,3 +10,9 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </StrictMode>,
 );
+
+if ('serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('/keys-offline.js').catch(() => {
+    // Keys can run normally when the browser does not permit an offline page.
+  });
+}

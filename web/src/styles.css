@@ -4157,8 +4157,20 @@ svg.dial-layer {
 }
 
 /* ================================================ change credential dialog */
-/* Everything sits on the centre line, and the body keeps one height for
-   both the password and PIN forms so switching doesn't resize the dialog. */
+/* Keep the header and actions in place while the active form scrolls as needed. */
+.dialog-unlock-method {
+  height: 610px;
+}
+.dialog-unlock-method .cred-dialog {
+  min-height: 0;
+}
+.dialog-unlock-method .dialog-head,
+.dialog-unlock-method .dialog-foot {
+  flex-shrink: 0;
+}
+.dialog-unlock-method .dialog-foot {
+  flex-wrap: wrap;
+}
 .cred-dialog {
   min-height: 446px;
   align-content: start;

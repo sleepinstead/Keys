@@ -218,17 +218,13 @@ function unpaired(state) {
 
 function locked(state) {
   const type = state.credential?.type ?? 'password';
-  const pin = type === 'pin';
-  const name = pin ? 'PIN' : 'master password';
-  if (pin) return lockedPin(state.credential.length);
-  const input = h('input', {
+  if (type === 'pin') return lockedPin(state.credential.length);
+  const input = type === 'none' ? null : h('input', {
     class: 'input',
     type: 'password',
     autocomplete: 'current-password',
-    'aria-label': `Your ${name}`,
-    placeholder: pin ? `${state.credential.length}-digit PIN` : name[0].toUpperCase() + name.slice(1),
-    inputmode: pin ? 'numeric' : null,
-    maxlength: pin ? String(state.credential.length) : null,
+    'aria-label': 'Your master password',
+    placeholder: 'Master password',
     autofocus: true,
   });
   const error = h('p', { class: 'error', role: 'alert' });
@@ -239,26 +235,27 @@ function locked(state) {
       class: 'hero-actions',
       onSubmit: async (e) => {
         e.preventDefault();
-        if (!input.value) return;
+        if (submit.disabled || (input && !input.value)) return;
         submit.disabled = true;
         error.textContent = '';
-        input.removeAttribute('aria-invalid');
+        input?.removeAttribute('aria-invalid');
         try {
-          await ask('keys:unlock', { secret: input.value });
+          await ask('keys:unlock', { secret: input?.value ?? '' });
           void render();
         } catch (err) {
           error.textContent = err.message;
-          input.setAttribute('aria-invalid', 'true');
-          input.select();
+          input?.setAttribute('aria-invalid', 'true');
+          input?.select();
           submit.disabled = false;
         }
       },
     },
-    h('label', { class: 'field' }, icon('lock'), input),
+    input ? h('label', { class: 'field' }, icon('lock'), input) : null,
     submit,
     error,
   );
-  return hero('lock', 'Keys is locked', `Enter your ${name} to fill passwords in this browser.`, form);
+  const description = input ? 'Enter your master password to fill passwords in this browser.' : 'Unlock Keys to fill passwords in this browser.';
+  return hero('lock', 'Keys is locked', description, form);
 }
 
 /** PIN unlock drawn like the app's: one box per digit, sent as soon as the last one is typed. */

@@ -18,7 +18,7 @@ const COPY: Record<StorageMode, { title: string; description: string; action: st
   },
   create: {
     title: 'New database',
-    description: 'Create an empty database in a folder you choose, then set its password.',
+    description: 'Create an empty database in a folder you choose, then choose how it unlocks.',
     action: 'Create',
     placeholder: '~/Library/Mobile Documents/com~apple~CloudDocs/Keys.sqlite',
   },
@@ -52,7 +52,7 @@ export function StorageDialog({
 }: {
   mode: StorageMode | null;
   storage: StorageInfo;
-  /** The current database's credential, which must be entered to change files. Null when there's none to check. */
+  /** The current database's credential, or null for a database that is still being set up. */
   credential: Credential | null;
   onClose: () => void;
   onDone: (status: VaultStatus) => void;
@@ -64,6 +64,7 @@ export function StorageDialog({
   const [error, setError] = useState<string | null>(null);
   const copy = mode ? COPY[mode] : COPY.connect;
   const needsPath = mode !== 'default' && mode !== 'wipe';
+  const requiresCredential = credential !== null && credential.type !== 'none';
 
   useEffect(() => {
     if (mode) {
@@ -91,7 +92,7 @@ export function StorageDialog({
     setBusy(true);
     setError(null);
     try {
-      const secret = credential ? current : undefined;
+      const secret = requiresCredential ? current : undefined;
       onDone(
         mode === 'wipe'
           ? await api.wipeStorage(secret)
@@ -138,7 +139,7 @@ export function StorageDialog({
             </div>
           </div>
           )}
-          {credential && (
+          {requiresCredential && (
             <div className="field storage-current">
               <label htmlFor="storage-current" className="field-label">
                 Current {CREDENTIAL_NAMES[credential.type]}
@@ -172,7 +173,7 @@ export function StorageDialog({
             type="submit"
             variant={mode === 'wipe' ? 'danger' : 'primary'}
             loading={busy}
-            disabled={(needsPath && !path.trim()) || (credential !== null && (credential.type === 'pin' ? current.length !== credential.length : !current))}
+            disabled={(needsPath && !path.trim()) || (requiresCredential && (credential.type === 'pin' ? current.length !== credential.length : !current))}
           >
             {copy.action}
           </Button>

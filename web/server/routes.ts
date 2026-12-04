@@ -17,7 +17,7 @@ import { HttpError, requireString, sanitizeCategoryName, sanitizeEntryInput } fr
 import { MIN_MASTER_LENGTH } from './vault.ts';
 import { AutoUnlock } from './autoUnlock.ts';
 import type { Vault } from './vault.ts';
-import { CATEGORY_COLORS, ENTRY_TYPES, isShortCredential, MASTER_PIN_LENGTHS } from '../shared/types.ts';
+import { CATEGORY_COLORS, ENTRY_TYPES, MASTER_PIN_LENGTHS } from '../shared/types.ts';
 
 import type { Credential, ExportFormat, VaultStatus } from '../shared/types.ts';
 import { readFileSync } from 'node:fs';
@@ -84,18 +84,20 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
         autoUnlock: false,
       };
     }
+    const initialized = vault.isInitialized();
+    const credential = initialized ? vault.credential() : { type: 'password' } as const;
     const unlocked = sessions.authorize(tokenOf(req), false) !== null;
     return {
       storage: storage.info(),
-      initialized: vault.isInitialized(),
+      initialized,
       unlocked,
       lockoutUntil: vault.lockoutUntil(),
       expiresAt: unlocked ? sessions.expiresAt() : null,
       settings: unlocked ? vault.getSettings() : null,
-      appearance: vault.isInitialized() ? vault.getSettings().appearance : 'system',
+      appearance: initialized ? vault.getSettings().appearance : 'system',
       pin: pinStatus(),
-      credential: vault.isInitialized() ? vault.credential() : { type: 'password' },
-      autoUnlock: vault.isInitialized() && auto.has(autoId()),
+      credential,
+      autoUnlock: initialized && credential.type !== 'none' && auto.has(autoId()),
     };
   };
 
@@ -143,14 +145,18 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   // since that file has its own master password.
 
   /**
-   * Changing which file Keys uses needs the current database's password or PIN
-   * (failures count towards the usual lockout). Skipped only when there's nothing
-   * to protect: the file can't be opened, or it has no vault yet.
+   * Changing which file Keys uses requires the current credential, or a live session
+   * for a vault with no credential. An unavailable or empty file can be switched from setup.
    */
   const requireCurrent = async (req: Request) => {
     if (!storage.available || !vault.isInitialized()) return;
+    const type = vault.credential().type;
+    if (type === 'none') {
+      keyFor(req);
+      return;
+    }
     const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
-    const name = CREDENTIAL_LABELS[vault.credential().type];
+    const name = CREDENTIAL_LABELS[type];
     if (!current) throw new HttpError(400, `Enter your ${name} to change the database`);
     if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
   };
@@ -211,14 +217,15 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   });
 
   api.post('/setup', json, async (req, res) => {
-    const password = requireString(req.body?.password, 'Master password', 1024);
-    const credential = checkCredential(password, req.body?.type);
+    const type = req.body?.type;
+    const password = type === 'none' ? '' : requireString(req.body?.password, 'Master password', 1024);
+    const credential = type === 'none' ? { type } as const : checkCredential(password, type);
     const key = await vault.setup(password, credential);
     opened(req, res, key);
   });
 
   api.post('/unlock', json, async (req, res) => {
-    const password = requireString(req.body?.password, 'Master password', 1024);
+    const password = vault.credential().type === 'none' ? '' : requireString(req.body?.password, 'Master password', 1024);
     const key = await vault.unlock(password);
     await rearmPin(key);
     opened(req, res, key);
@@ -241,6 +248,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   /** Opens without a PIN or password when this computer was told to (Settings). */
   api.post('/unlock/auto', (req, res) => {
     if (!vault.isInitialized()) throw new HttpError(409, 'Setup isn’t finished yet');
+    if (vault.credential().type === 'none') throw new HttpError(401, 'Use Unlock to open this vault', 'NO_AUTO_UNLOCK');
     const key = auto.get(autoId());
     if (!key) throw new HttpError(401, 'This computer doesn’t open Keys on its own', 'NO_AUTO_UNLOCK');
     opened(req, res, key);
@@ -249,8 +257,10 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   /** Turning it on asks for the PIN or password once, so an unattended open session can't do it. */
   api.post('/auto-unlock', json, async (req, res) => {
     keyFor(req);
+    const type = vault.credential().type;
+    if (type === 'none') throw new HttpError(409, 'This vault already opens without a password or PIN');
     const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
-    const name = CREDENTIAL_LABELS[vault.credential().type];
+    const name = CREDENTIAL_LABELS[type];
     if (!current) throw new HttpError(400, `Enter your ${name}`);
     if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
     const id = autoId();
@@ -269,9 +279,11 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
 
   api.post('/pin', json, async (req, res) => {
     keyFor(req);
-    if (isShortCredential(vault.credential())) {
+    const type = vault.credential().type;
+    if (type === 'pin') {
       throw new HttpError(409, 'You already unlock with a PIN.', 'PIN_VAULT');
     }
+    if (type === 'none') throw new HttpError(409, 'Set a master password before enabling quick unlock');
     const pin = validatePin(req.body?.pin);
     const master = requireString(req.body?.masterPassword, 'Master password', 1024);
     if (!(await vault.verifyPassword(master))) throw new HttpError(401, 'Incorrect master password', 'BAD_PASSWORD');
@@ -416,15 +428,18 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     res.json({ restored: ids.length });
   });
 
-  /** Deleting for good needs the vault's password or PIN, with the usual lockout. */
+  /** Deleting for good requires an unlocked session and the vault credential, if set. */
   api.post('/trash/purge', json, async (req, res) => {
     keyFor(req);
-    const name = CREDENTIAL_LABELS[vault.credential().type];
-    const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
-    if (!current) throw new HttpError(400, `Enter your ${name} to delete permanently`);
     const all = req.body?.all === true;
     const ids = all ? null : itemIds(req.body?.ids);
-    if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
+    const type = vault.credential().type;
+    if (type !== 'none') {
+      const name = CREDENTIAL_LABELS[type];
+      const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
+      if (!current) throw new HttpError(400, `Enter your ${name} to delete permanently`);
+      if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
+    }
     const key = keyFor(req, false); // the session may have locked during the check
     const targets = ids ?? vault.listTrash(key).map((e) => e.id);
     if (targets.length) vault.purgeEntries(targets);
@@ -508,20 +523,22 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     res.json({ settings, expiresAt: sessions.expiresAt() });
   });
 
-  /** Sets a new password or PIN, and with it a new vault key (see Vault.changePassword). */
+  /** Changes the unlock method and rotates the vault key. */
   api.post('/account/change-password', json, async (req, res) => {
     keyFor(req);
-    const current = requireString(req.body?.current, 'Current password', 1024);
-    const next = requireString(req.body?.next, 'New password', 1024);
-    const credential = checkCredential(next, req.body?.type);
+    const currentType = vault.credential().type;
+    const type = req.body?.type;
+    const current = currentType === 'none' ? '' : requireString(req.body?.current, 'Current password', 1024);
+    const next = type === 'none' ? '' : requireString(req.body?.next, 'New password', 1024);
+    const credential = type === 'none' ? { type } as const : checkCredential(next, type);
     if (current === next) throw new HttpError(400, 'The new one must be different');
-    const hadAuto = auto.has(autoId());
     const before = autoId();
+    const hadAuto = auto.has(before);
     const key = await vault.changePassword(current, next, credential);
     if (hadAuto) {
       auto.remove(before);
       const after = autoId();
-      if (after) auto.save(after, key);
+      if (after && currentType !== 'none' && credential.type !== 'none') auto.save(after, key);
     }
     try {
       keyFor(req, false); // the session may have locked meanwhile: then the new password is simply needed next time
@@ -606,16 +623,16 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     keyFor(req);
     const format = req.body?.format as ExportFormat;
     if (!['encrypted', 'json', 'csv'].includes(format)) throw new HttpError(400, 'Unknown export format');
-    const master = requireString(req.body?.masterPassword, 'Master password', 1024);
-    if (!(await vault.verifyPassword(master))) throw new HttpError(401, 'Incorrect master password', 'BAD_PASSWORD');
+    const type = vault.credential().type;
+    const master = type === 'none' ? '' : requireString(req.body?.masterPassword, 'Master password', 1024);
+    if (type !== 'none' && !(await vault.verifyPassword(master))) throw new HttpError(401, 'Incorrect master password', 'BAD_PASSWORD');
     const given = typeof req.body?.exportPassword === 'string' ? req.body.exportPassword.slice(0, 1024) : '';
-    if (format === 'encrypted' && !given && isShortCredential(vault.credential())) {
-      // A backup file protected only by a short PIN would be trivial to open once copied.
+    if (format === 'encrypted' && !given && type !== 'password') {
       throw new HttpError(400, 'Choose a file password for the backup (at least 10 characters).', 'NEEDS_EXPORT_PASSWORD');
     }
     const exportPassword = format === 'encrypted' ? given || master : undefined;
-    // With a PIN vault the backup always needs its own long password (the PIN itself doesn't count).
-    if (format === 'encrypted' && typeof exportPassword === 'string' && (exportPassword !== master || isShortCredential(vault.credential()))) {
+    // A vault without a master password needs a separate backup password.
+    if (typeof exportPassword === 'string' && (exportPassword !== master || type !== 'password')) {
       if (exportPassword.length < MIN_MASTER_LENGTH || exportPassword === master) {
         throw new HttpError(400, `Export password must be at least ${MIN_MASTER_LENGTH} characters`);
       }

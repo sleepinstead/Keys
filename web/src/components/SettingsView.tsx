@@ -5,7 +5,7 @@ import { Archive, Check, Eye, Globe, EyeOff, FileDown, Folder, FileLock2, FileSp
 import { api, ApiError, errorMessage, LOCK_EVENT } from '../api.ts';
 import { useConfirm, useSettings, useToast } from '../context.tsx';
 import { collapse, fade } from '../motion.ts';
-import { ENTRY_TYPES, isShortCredential } from '../../shared/types.ts';
+import { ENTRY_TYPES } from '../../shared/types.ts';
 import type { BrowserPairing, Category, SyncConflict, SyncStatus, CategoryColor, Credential, EntryType, ExportFormat, PinStatus, StorageInfo, VaultStatus } from '../../shared/types.ts';
 import { isWeakPin } from '../../shared/generator.ts';
 import { CREDENTIAL_NAMES, choiceFromCredential, CredentialPicker } from './credential.tsx';
@@ -89,6 +89,7 @@ export function SettingsView({
   onConnectBrowserDone,
   onCategoriesChanged,
   onImported,
+  onStatusChanged,
 }: {
   categories: Category[];
   /** Other computers using this database file, and conflict copies to merge. */
@@ -99,12 +100,17 @@ export function SettingsView({
   onConnectBrowserDone: () => void;
   onCategoriesChanged: () => Promise<void>;
   onImported: () => Promise<void>;
+  onStatusChanged: (status: VaultStatus) => void;
 }) {
   const { settings, updateSettings } = useSettings();
   const save = (patch: Parameters<typeof updateSettings>[0]) => void updateSettings(patch).catch(() => {});
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
   const [browsers, setBrowsers] = useState<BrowserPairing[] | null>(null);
-  const refreshStatus = () => api.status().then(setVaultStatus).catch(() => {});
+  const updateVaultStatus = (status: VaultStatus) => {
+    setVaultStatus(status);
+    onStatusChanged(status);
+  };
+  const refreshStatus = () => api.status().then(updateVaultStatus).catch(() => {});
   // Everything the page shows is fetched first and drawn once. Tiles flow into columns, so a
   // section appearing late would reshuffle the whole page while it fades in.
   useEffect(() => {
@@ -179,7 +185,7 @@ export function SettingsView({
 
       <Section title="Locking" icon={<Timer size={17} />} size="wide">
         <div className="group">
-          {vaultStatus && <AutoUnlockRow status={vaultStatus} onChanged={setVaultStatus} />}
+          {vaultStatus && credential.type !== 'none' && <AutoUnlockRow status={vaultStatus} onChanged={updateVaultStatus} />}
           <SelectRow
             label="Lock after inactivity"
             value={settings.autoLockMinutes}
@@ -221,7 +227,7 @@ export function SettingsView({
         </div>
       </Section>
 
-      {vaultStatus && !isShortCredential(credential) && <PinSection pin={vaultStatus.pin} credential={credential} onChanged={refreshStatus} />}
+      {vaultStatus && credential.type === 'password' && <PinSection pin={vaultStatus.pin} credential={credential} onChanged={refreshStatus} />}
 
       <Section title="Security audit" icon={<ShieldCheck size={17} />} size="narrow">
         <div className="group">
@@ -969,14 +975,15 @@ function CredentialSection({ credential, onChanged }: { credential: Credential; 
   const [open, setOpen] = useState(false);
   const [session, setSession] = useState(0);
   const name = CREDENTIAL_NAMES[credential.type];
-  const title = { password: 'Master password', pin: 'Unlock PIN' }[credential.type];
+  const title = { password: 'Master password', pin: 'Unlock PIN', none: 'Unlock method' }[credential.type];
+  const unprotected = credential.type === 'none';
   return (
     <Section title={title} icon={<KeyRound size={17} />} size="narrow">
       <div className="group">
       <div className="setting-row">
         <div>
-          <div className="setting-label">{credential.type === 'pin' ? `${credential.length}-digit PIN` : `Unlocks with a ${name}`}</div>
-          <div className="setting-desc">Can’t be recovered if you forget it.</div>
+          <div className="setting-label">{unprotected ? 'No password or PIN' : credential.type === 'pin' ? `${credential.length}-digit PIN` : `Unlocks with a ${name}`}</div>
+          <div className="setting-desc">{unprotected ? 'Anyone with access to Keys or a copy of this database can open it.' : 'Can’t be recovered if you forget it.'}</div>
         </div>
         <Button
           variant="outline"
@@ -993,8 +1000,8 @@ function CredentialSection({ credential, onChanged }: { credential: Credential; 
       <Dialog
         open={open}
         onClose={() => setOpen(false)}
-        title={`Change ${credential.type === 'pin' ? 'PIN' : name}`}
-        description="There’s no way to recover it if you forget it."
+        title="Change unlock method"
+        className="dialog-unlock-method"
         bare
       >
         <CredentialForm key={session} credential={credential} onChanged={onChanged} onDone={() => setOpen(false)} />
@@ -1016,13 +1023,17 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
   const strength = useStrength(isText ? next : '');
   const toast = useToast();
   const currentName = CREDENTIAL_NAMES[credential.type];
-  const title = { password: 'Master password', pin: 'Unlock PIN' }[credential.type];
+  const unprotected = credential.type === 'none';
 
   const newOk =
     choice.type === 'password'
       ? next.length >= 10 && again === next && (strength?.score ?? 0) >= 3
-      : next.length === choice.pinLength && again === next && !isWeakPin(next);
-  const ready = current.length > 0 && newOk;
+      : choice.type === 'pin' ? next.length === choice.pinLength && again === next && !isWeakPin(next) : !unprotected;
+  const ready = (unprotected || current.length > 0) && newOk;
+  const sameMethod = choice.type === credential.type && (credential.type !== 'pin' || credential.length === choice.pinLength);
+  const action = choice.type === 'none'
+    ? 'Remove password or PIN'
+    : sameMethod ? `Change ${currentName}` : `Switch to ${choice.type === 'pin' ? `a ${choice.pinLength}-digit PIN` : 'a master password'}`;
 
   const choose = (c: CredentialChoice) => {
     setChoice(c);
@@ -1033,6 +1044,7 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (!ready || busy) return;
     setError(null);
     setBusy(true);
     try {
@@ -1043,8 +1055,7 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
       setFormKey((k) => k + 1);
       await onChanged();
       onDone();
-      const c = res.credential;
-      toast(c.type === credential.type ? `${title} changed` : `You now unlock with ${c.type === 'pin' ? `a ${c.length}-digit PIN` : `a ${CREDENTIAL_NAMES[c.type]}`}`);
+      toast(res.credential.type === 'none' ? 'Keys now unlocks without a password or PIN' : 'Unlock method updated');
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -1055,7 +1066,7 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
   return (
     <form key={formKey} className="dialog-form" onSubmit={submit}>
       <div className="dialog-body stack cred-dialog">
-        <CredentialField credential={credential} id="cp-current" label={`Current ${currentName}`} value={current} onChange={setCurrent} />
+        {!unprotected && <CredentialField credential={credential} id="cp-current" label={`Current ${currentName}`} value={current} onChange={setCurrent} />}
         <div className="field">
           <span className="field-label">Unlock with</span>
           <CredentialPicker value={choice} onChange={choose} />
@@ -1089,11 +1100,11 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
                   <input id="cp-again" type={showNew ? 'text' : 'password'} className="input" autoComplete="new-password" spellCheck={false} value={again} onChange={(e) => setAgain(e.target.value)} />
                 </Field>
               </>
-            ) : (
+            ) : choice.type === 'pin' ? (
               <NewPinFields idPrefix="cp-pin" length={choice.pinLength} value={next} again={again} onValue={setNext} onAgain={setAgain} />
-            )}
+            ) : null}
           </motion.div>
-        <p className="field-hint">Keys also makes a new vault key, so an old copy of your file and your old {currentName} can’t open anything you save from now on.</p>
+        <p className="field-hint">Keys makes a new vault key. Older copies of your database keep their existing unlock method.</p>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -1105,7 +1116,7 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
           Cancel
         </Button>
         <Button type="submit" variant="primary" loading={busy} disabled={!ready}>
-            {choice.type === credential.type && (choice.type !== 'pin' || (credential.type === 'pin' && credential.length === choice.pinLength)) ? `Change ${currentName}` : `Switch to ${choice.type === 'pin' ? `a ${choice.pinLength}-digit PIN` : `a ${CREDENTIAL_NAMES[choice.type]}`}`}
+          {action}
         </Button>
       </footer>
     </form>
@@ -1302,7 +1313,7 @@ function ExportForm({ credential, onDone }: { credential: Credential; onDone: ()
   const [error, setError] = useState<string | null>(null);
   const confirm = useConfirm();
   const toast = useToast();
-  const short = isShortCredential(credential);
+  const needsFilePassword = credential.type !== 'password';
 
   async function submit(e: FormEvent) {
     e.preventDefault();
@@ -1381,7 +1392,7 @@ function ExportForm({ credential, onDone }: { credential: Credential; onDone: ()
                 value={exportPassword}
                 onChange={(e) => setExportPassword(e.target.value)}
               />
-              <div className="field-hint">{short ? 'At least 10 characters. A PIN would be too easy to crack.' : `Leave blank to use your ${CREDENTIAL_NAMES[credential.type]}.`}</div>
+              <div className="field-hint">{needsFilePassword ? 'Choose a file password with at least 10 characters.' : 'Leave blank to use your master password.'}</div>
             </div>
           </div>
           <p className="export-slot-item export-plain-note" hidden={format === 'encrypted'}>
@@ -1389,7 +1400,7 @@ function ExportForm({ credential, onDone }: { credential: Credential; onDone: ()
             Not encrypted: anyone who gets this file can read every password.
           </p>
         </div>
-        <CredentialField credential={credential} id="ex-master" label={`Your ${CREDENTIAL_NAMES[credential.type]}`} value={master} onChange={setMaster} />
+        {credential.type !== 'none' && <CredentialField credential={credential} id="ex-master" label={`Your ${CREDENTIAL_NAMES[credential.type]}`} value={master} onChange={setMaster} />}
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -1404,7 +1415,7 @@ function ExportForm({ credential, onDone }: { credential: Credential; onDone: ()
           type="submit"
           variant="primary"
           loading={busy}
-          disabled={!master || (short && format === 'encrypted' && exportPassword.length < 10)}
+          disabled={(credential.type !== 'none' && !master) || (needsFilePassword && format === 'encrypted' && exportPassword.length < 10)}
           icon={<FileDown size={16} />}
         >
           Export

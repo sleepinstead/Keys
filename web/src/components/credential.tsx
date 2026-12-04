@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Asterisk, Hash } from 'lucide-react';
+import { Asterisk, Hash, LockOpen } from 'lucide-react';
 import type { Credential, CredentialType } from '../../shared/types.ts';
 import { Segmented } from './ui.tsx';
 
@@ -15,11 +15,13 @@ export const choiceFromCredential = (c: Credential): CredentialChoice => ({ type
 export const CREDENTIAL_NAMES: Record<CredentialType, string> = {
   password: 'master password',
   pin: 'PIN',
+  none: 'no password or PIN',
 };
 
 const KINDS: { value: CredentialType; label: string; icon: ReactNode }[] = [
   { value: 'password', label: 'Password', icon: <Asterisk size={14} /> },
   { value: 'pin', label: 'PIN', icon: <Hash size={14} /> },
+  { value: 'none', label: 'None', icon: <LockOpen size={14} /> },
 ];
 
 function describe(choice: CredentialChoice): { text: string; strength: string; tone: 'good' | 'warn' | 'bad' } {
@@ -32,10 +34,12 @@ function describe(choice: CredentialChoice): { text: string; strength: string; t
         strength: choice.pinLength === 6 ? 'Weaker' : 'Weakest',
         tone: choice.pinLength === 4 ? 'bad' : 'warn',
       };
+    case 'none':
+      return { text: 'Anyone with access to Keys or a copy of this database can open it.', strength: 'Unprotected', tone: 'bad' };
   }
 }
 
-/** Choose how the vault unlocks: a master password, or a 4- or 6-digit PIN. */
+/** Choose how the vault unlocks. */
 export function CredentialPicker({ value, onChange }: { value: CredentialChoice; onChange: (c: CredentialChoice) => void }) {
   const d = describe(value);
   return (

@@ -10,7 +10,7 @@ Keys is a password manager that runs on your own computer, in your browser. Your
 - **Generates passwords**, passphrases and PINs.
 - **Checks your passwords.** The security audit finds weak, old and breached passwords, and shows exactly which logins share the same one.
 - **Breach checks are optional** and use Have I Been Pwned. Your passwords never leave your computer.
-- **Unlocks your way:** a master password or a PIN, plus an optional quick-unlock PIN for a password vault.
+- **Unlocks your way:** a master password, a PIN, or no password or PIN. A password vault also supports an optional quick-unlock PIN.
 - **Has a safety net.** Deleted items go to Recently deleted first, and each item remembers its last 20 passwords.
 - **Imports and exports.** Bring logins over from Chrome, Firefox, Safari, 1Password, LastPass or Bitwarden. Export an encrypted backup, JSON or CSV.
 - **Feels quick.** Right-click any item for shortcuts, press `⌘K` to search, `N` for a new item and `⌘⇧L` to lock.
@@ -51,7 +51,7 @@ A login only fills on its own website, and only after you click it. The extensio
 
 ## Security in short
 
-- Your master password unlocks a random vault key, and that key encrypts every item, titles and usernames included.
+- A random vault key encrypts every item, including titles and usernames. A master password or PIN protects that key.
 - The key lives only in memory while Keys is unlocked. Keys locks itself after 5 minutes idle by default.
 - Wrong guesses lock you out for longer each time.
 - Keys' built-in server only answers your own computer.
@@ -60,6 +60,7 @@ A few things to know:
 
 - **A forgotten master password can't be recovered.** Keep an encrypted export somewhere safe.
 - **A PIN is much weaker than a password.** Anyone with a copy of your file can try every PIN and open it within hours (4 digits) or days (6 digits). Keys warns you when you choose one.
+- **With no password or PIN, anyone with access to Keys or a copy of your database can open it.** You can select this option during setup or change it in Settings. Encrypted backups still require a separate file password.
 - **Changing the master password or PIN also changes the vault key,** so an old copy of the file and the old password can't open anything saved afterwards.
 - **Keys can't protect you from malware** on your own computer.
 

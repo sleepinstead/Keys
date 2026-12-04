@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="application-name" content="Keys" />
+    <link rel="icon" type="image/png" href="/logos/favicon.png" />
+    <link rel="stylesheet" href="/connection.css" />
+    <title>Keys is unavailable</title>
+  </head>
+  <body class="connection-offline">
+    <main class="connection-page">
+      <section class="connection-card" aria-labelledby="connection-title">
+        <header class="connection-head">
+          <div class="connection-brand">
+            <img src="/logos/mark-tilted.png" alt="" />
+            <span>Keys</span>
+          </div>
+          <span class="connection-state">Unavailable</span>
+        </header>
+        <div class="connection-body">
+          <div class="connection-copy">
+            <h1 id="connection-title">Keys is unavailable</h1>
+            <p>Start Keys on this computer, then try again to open your vault.</p>
+            <form>
+              <button class="connection-retry">Try again</button>
+            </form>
+          </div>
+          <div class="connection-diagram" aria-hidden="true">
+            <div class="connection-node"><span class="connection-node-icon"></span><span>Browser</span></div>
+            <span class="connection-link"><span>×</span></span>
+            <div class="connection-node"><span class="connection-node-icon"></span><span>Keys server</span></div>
+          </div>
+        </div>
+        <details class="connection-details">
+          <summary>Connection details <span class="connection-details-chevron" aria-hidden="true">⌄</span></summary>
+          <code>The browser couldn’t load the Keys page from the local server.</code>
+        </details>
+      </section>
+    </main>
+  </body>
+</html>

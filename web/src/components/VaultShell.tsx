@@ -119,7 +119,7 @@ function summarise(e: Entry): EntrySummary {
   };
 }
 
-export function VaultShell({ status, onLock }: { status: VaultStatus; onLock: () => void }) {
+export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultStatus; onStatusChanged: (status: VaultStatus) => void; onLock: () => void }) {
   const [settings, setSettings] = useState<Settings>(status.settings!);
   const [expiresAt, setExpiresAt] = useState(status.expiresAt);
   const [entries, setEntries] = useState<EntrySummary[] | null>(null);
@@ -663,6 +663,7 @@ export function VaultShell({ status, onLock }: { status: VaultStatus; onLock: ()
                 {view.kind === 'settings' && (
                   <SettingsView
                     categories={categories}
+                    onStatusChanged={onStatusChanged}
                     sync={sync}
                     onMerged={async () => {
                       setSync(await api.sync().catch(() => sync));

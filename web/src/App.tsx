@@ -45,8 +45,10 @@ export function App() {
       applyAppearance(s.appearance);
       setStatus(s);
       setError(null); // only now, so retrying doesn't blank the error screen
+      return true;
     } catch (err) {
       setError(errorMessage(err));
+      return false;
     }
   }, []);
 
@@ -100,6 +102,10 @@ export function App() {
       .finally(() => window.dispatchEvent(new Event(LOCK_EVENT)));
   }, []);
 
+  const updateUnlockStatus = useCallback(({ credential, autoUnlock, pin }: VaultStatus) => {
+    setStatus((current) => current?.unlocked ? { ...current, credential, autoUnlock, pin } : current);
+  }, []);
+
   let screen;
   if (!status) {
     screen = error ? (
@@ -141,7 +147,7 @@ export function App() {
         exit={{ opacity: 1, transition: { duration: 0.45 } }}
         transition={{ duration: 0.2, ease: [0.2, 0, 0, 1] }}
       >
-        <VaultShell status={status} onLock={lock} />
+        <VaultShell status={status} onStatusChanged={updateUnlockStatus} onLock={lock} />
       </motion.div>
     );
   }

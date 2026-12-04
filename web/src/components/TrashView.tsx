@@ -36,11 +36,11 @@ function PurgeDialog({
 
   const name = CREDENTIAL_NAMES[credential.type];
   const count = target === 'all' ? null : target?.length ?? 0;
-  const ready = credential.type === 'pin' ? secret.length === credential.length : secret.length > 0;
+  const ready = credential.type === 'none' || (credential.type === 'pin' ? secret.length === credential.length : secret.length > 0);
 
   async function purge(value: string, e?: FormEvent) {
     e?.preventDefault();
-    if (!target || busy) return;
+    if (!target || !ready || busy) return;
     setBusy(true);
     setError(null);
     try {
@@ -61,21 +61,21 @@ function PurgeDialog({
       size="sm"
       bare
       title={target === 'all' ? 'Empty Recently deleted?' : count === 1 ? `Delete ${(target as TrashedEntry[])[0]!.title} permanently?` : `Delete ${plural(count ?? 0, 'item')} permanently?`}
-      description={`This can’t be undone. Enter your ${name} to confirm.`}
+      description={credential.type === 'none' ? 'This can’t be undone.' : `This can’t be undone. Enter your ${name} to confirm.`}
     >
       <form className="dialog-form" onSubmit={(e) => void purge(secret, e)}>
         <div className="dialog-body stack purge-dialog">
           {credential.type === 'pin' ? (
             <OtpInput id="purge-secret" label={`Your ${credential.length}-digit PIN`} length={credential.length} value={secret} onChange={setSecret} size="md" autoFocus disabled={busy} />
 
-          ) : (
+          ) : credential.type === 'password' ? (
             <div className="field">
               <label htmlFor="purge-secret" className="field-label">
                 {name[0]!.toUpperCase() + name.slice(1)}
               </label>
               <input id="purge-secret" type="password" className="input" autoComplete="current-password" value={secret} onChange={(e) => setSecret(e.target.value)} data-autofocus disabled={busy} />
             </div>
-          )}
+          ) : null}
           {error && (
             <p className="form-error" role="alert">
               {error}
@@ -196,7 +196,7 @@ export function TrashView({ onChanged, credential: initialCredential }: { onChan
       <header className="page-head page-head-row" ref={stickyHead}>
         <div>
           <h1>Recently deleted</h1>
-          <p className="page-lede">Deleted items wait here until you remove them for good. That needs your {CREDENTIAL_NAMES[credential.type]}.</p>
+          <p className="page-lede">Deleted items wait here until you remove them for good.</p>
         </div>
         {items.length > 0 && (
           <div className="row-buttons">
@@ -265,7 +265,7 @@ export function TrashView({ onChanged, credential: initialCredential }: { onChan
               </div>
               <div>
                 <dt>Delete permanently</dt>
-                <dd>Erases it from your database file for good. Keys asks for your {CREDENTIAL_NAMES[credential.type]} first.</dd>
+                <dd>Erases it from your database file for good.{credential.type !== 'none' && ` Keys asks for your ${CREDENTIAL_NAMES[credential.type]} first.`}</dd>
               </div>
             </dl>
           </section>

@@ -58,7 +58,8 @@ export interface EntryExtras {
  *   master password --Argon2id--> KEK --AES-GCM unwrap--> DEK (random 256-bit vault key)
  *   DEK --AES-GCM--> every entry and category, each bound to its row id via AAD.
  *
- * Changing the password or PIN also replaces the DEK and re-encrypts everything under it.
+ * A vault without a credential uses an empty secret. Anyone with the database can derive its KEK.
+ * Changing the unlock method replaces the DEK and re-encrypts everything under it.
  */
 export class Vault {
   private readonly source: Store | { readonly store: Store };
@@ -79,10 +80,11 @@ export class Vault {
     return this.store.getMeta('wrapped_key') !== null;
   }
 
-  /** A master password or a PIN. Files from older versions may say "passphrase" or "pattern": those are text secrets too, so they open with the password field. */
+  /** Older "passphrase" and "pattern" vaults still open with the password field. */
   credential(): Credential {
     const raw = this.store.getMeta('credential');
     const stored = raw ? (JSON.parse(raw) as { type?: string; length?: number }) : null;
+    if (stored?.type === 'none') return { type: 'none' };
     return stored?.type === 'pin' && (stored.length === 4 || stored.length === 6) ? { type: 'pin', length: stored.length } : { type: 'password' };
   }
 
@@ -123,8 +125,10 @@ export class Vault {
     return this.oneGuessAtATime(async () => {
       const dek = await this.unwrap(password);
       if (!dek) {
+        const type = this.credential().type;
+        if (type === 'none') throw new HttpError(400, 'This database could not be opened');
         this.recordFailure();
-        const what = ({ password: 'master password', pin: 'PIN' } as const)[this.credential().type];
+        const what = type === 'pin' ? 'PIN' : 'master password';
         throw new HttpError(401, `Incorrect ${what}`, 'BAD_PASSWORD');
       }
       this.clearFailures();
@@ -189,7 +193,7 @@ export class Vault {
   }
 
   /**
-   * Sets a new password or PIN and a new vault key. Every entry, category and the quick-unlock PIN
+   * Changes the unlock method and sets a new vault key. Every entry, category and the quick-unlock PIN
    * is re-encrypted under the new key in one transaction, so an old copy of the file plus the old
    * password can't open anything written afterwards. Returns the new key (the caller owns it).
    */
@@ -198,8 +202,10 @@ export class Vault {
     return this.oneGuessAtATime(async () => {
       const oldDek = await this.unwrap(current);
       if (!oldDek) {
+        const type = this.credential().type;
+        if (type === 'none') throw new HttpError(400, 'This database could not be opened');
         this.recordFailure();
-        throw new HttpError(401, `Current ${({ password: 'master password', pin: 'PIN' } as const)[this.credential().type]} is incorrect`, 'BAD_PASSWORD');
+        throw new HttpError(401, `Current ${type === 'pin' ? 'PIN' : 'master password'} is incorrect`, 'BAD_PASSWORD');
       }
       const kdf = newKdfParams(isShortCredential(credential) ? 'pin' : 'password');
       const dek = crypto.randomBytes(KEY_BYTES);
@@ -227,8 +233,7 @@ export class Vault {
               }
             }
           }
-          // A vault opened by a PIN has no use for a second, quick-unlock PIN.
-          const pin = isShortCredential(credential) ? null : this.readPin(oldDek);
+          const pin = credential.type === 'password' ? this.readPin(oldDek) : null;
           if (pin) this.savePin(dek, pin);
           else store.deleteMeta('pin');
           store.setMeta('kdf', JSON.stringify(kdf));

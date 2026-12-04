@@ -162,6 +162,12 @@ test('pairing, autofill and locking through the extension API', async () => {
     // Removing the browser in the app cuts it off.
     session = '';
     await app('POST', '/unlock', { password: MASTER });
+    assert.equal((await app('POST', '/account/change-password', { current: MASTER, type: 'none' })).status, 200);
+    await ext('POST', '/lock');
+    assert.deepEqual((await ext('GET', '/status')).body.credential, { type: 'none' });
+    assert.equal((await ext('POST', '/unlock')).body.unlocked, true);
+    assert.equal((await ext('POST', '/fill', { id: gh, url: 'https://github.com/' })).body.password, 'gh-new');
+    await app('POST', '/unlock');
     const id = (await app('GET', '/browsers')).body[0].id;
     assert.equal((await app('DELETE', `/browsers/${id}`)).status, 200);
     assert.equal((await ext('GET', '/status')).body.code, 'NOT_PAIRED');

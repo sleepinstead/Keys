@@ -366,7 +366,7 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
   ext.post('/unlock', json, async (req, res) => {
     pairingOf(req, res);
     if (sessions.unlocked) return void res.json({ unlocked: true });
-    const secret = requireString(req.body?.secret, 'Password', 1024);
+    const secret = vault.credential().type === 'none' ? '' : requireString(req.body?.secret, 'Password', 1024);
     const key = await vault.unlock(secret);
     // The app may have unlocked meanwhile: keep its session instead of replacing it.
     if (sessions.unlocked) {

@@ -1,0 +1,261 @@
+.connection-offline {
+  --font: system-ui, sans-serif;
+  --mono: ui-monospace, monospace;
+  --bg: light-dark(#fff, #1b1c1e);
+  --bg-subtle: light-dark(#fafafa, #1e1f21);
+  --bg-muted: light-dark(#f4f4f5, #222326);
+  --border: light-dark(#e7e7e9, #2e2f33);
+  --border-strong: light-dark(#d6d6da, #3b3c40);
+  --text: light-dark(#0a0a0a, #f2f3f4);
+  --text-3: light-dark(#71717a, #a5a7ad);
+  --danger-text: light-dark(#b91c1c, #ff8a8a);
+  --danger-soft: light-dark(#fef2f2, #2a1213);
+  --danger-line: light-dark(#fecaca, #4c1d1f);
+  --primary: light-dark(#171717, #f2f3f4);
+  --primary-hover: light-dark(#2a2a2a, #d9dadd);
+  --on-primary: light-dark(#fff, #1b1c1e);
+  --shadow-lg: 0 24px 60px light-dark(#00000012, #00000055);
+  --focus-ring: 0 0 0 2px var(--text-3);
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+  font: 15px/1.5 var(--font);
+  color-scheme: light dark;
+}
+.connection-offline * {
+  box-sizing: border-box;
+}
+.connection-page {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  overflow: auto;
+  padding: clamp(16px, 4vw, 48px);
+  background: radial-gradient(ellipse at 50% 42%, var(--bg-muted), var(--bg) 72%);
+}
+.connection-card {
+  width: min(100%, 812px);
+  min-width: 0;
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--bg);
+  box-shadow: var(--shadow-lg);
+}
+.connection-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 66px;
+  padding: 12px clamp(20px, 3vw, 30px);
+  border-bottom: 1px solid var(--border);
+}
+.connection-brand,
+.connection-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.connection-brand {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.connection-offline .connection-brand img {
+  width: 28px;
+  height: 28px;
+  object-fit: contain;
+}
+.connection-state {
+  padding: 5px 10px;
+  border: 1px solid var(--danger-line);
+  border-radius: 100px;
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: 12px;
+  font-weight: 550;
+}
+.connection-state::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+}
+.connection-state[data-checking] {
+  border-color: var(--border);
+  background: var(--bg-muted);
+  color: var(--text-3);
+}
+.connection-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 30px;
+  padding: clamp(24px, 4vw, 42px);
+}
+.connection-copy {
+  align-self: center;
+  padding-block: 12px;
+}
+.connection-copy h1 {
+  margin: 0;
+  font-size: clamp(28px, 4vw, 42px);
+  font-weight: 650;
+  line-height: 1.08;
+  letter-spacing: -0.045em;
+  text-wrap: balance;
+}
+.connection-copy p {
+  max-width: 35ch;
+  margin: 14px 0 26px;
+  color: var(--text-3);
+  font-size: 15px;
+  line-height: 1.6;
+}
+.connection-retry {
+  min-width: 146px;
+}
+.connection-offline .connection-retry {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--primary);
+  color: var(--on-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.connection-offline .connection-retry:hover {
+  background: var(--primary-hover);
+}
+.connection-diagram {
+  display: grid;
+  grid-template-columns: 68px minmax(40px, 1fr) 68px;
+  align-content: center;
+  min-height: 208px;
+  padding: 22px clamp(18px, 3vw, 34px);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background-color: var(--bg-subtle);
+  background-image: radial-gradient(var(--border-strong) 0.65px, transparent 0.75px);
+  background-size: 14px 14px;
+}
+.connection-node {
+  display: grid;
+  justify-items: center;
+  gap: 11px;
+  color: var(--text-3);
+  font: 11px/1.4 var(--mono);
+  white-space: nowrap;
+}
+.connection-node-icon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 0 0 5px var(--bg-subtle);
+}
+.connection-link {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 64px;
+  color: var(--danger-text);
+}
+.connection-link::before,
+.connection-link::after {
+  content: '';
+  flex: 1;
+  border-top: 1px dashed var(--border-strong);
+}
+.connection-link svg,
+.connection-link > span {
+  display: grid;
+  place-items: center;
+  box-sizing: content-box;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  padding: 7px;
+  border: 1px solid var(--danger-line);
+  border-radius: 50%;
+  background: var(--danger-soft);
+}
+.connection-offline .connection-node-icon::before {
+  content: '';
+  width: 24px;
+  height: 18px;
+  border: 1.5px solid currentColor;
+  border-radius: 4px;
+  box-shadow: 0 6px 0 -4px currentColor;
+}
+.connection-offline .connection-node:last-child .connection-node-icon::before {
+  height: 20px;
+  background: linear-gradient(currentColor, currentColor) center / 100% 1px no-repeat;
+  box-shadow: none;
+}
+.connection-details {
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+.connection-details summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 52px;
+  padding: 12px clamp(20px, 3vw, 30px);
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 550;
+  list-style: none;
+  cursor: pointer;
+}
+.connection-details summary::-webkit-details-marker {
+  display: none;
+}
+.connection-details summary:hover,
+.connection-details[open] summary {
+  color: var(--text);
+}
+.connection-details summary:focus-visible {
+  outline: 0;
+  box-shadow: inset var(--focus-ring);
+}
+.connection-details-chevron {
+  margin-left: auto;
+}
+.connection-details[open] .connection-details-chevron {
+  transform: rotate(180deg);
+}
+.connection-details code {
+  display: block;
+  margin: 0 clamp(20px, 3vw, 30px) 16px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text-3);
+  font: 12px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 650px) {
+  .connection-body {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+  .connection-copy {
+    padding: 0;
+  }
+  .connection-diagram {
+    min-height: 134px;
+  }
+}

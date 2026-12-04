@@ -211,8 +211,8 @@ export interface VaultStatus {
   autoUnlock: boolean;
 }
 
-/** What unlocks the vault: a master password, or (weaker, by the owner's choice) a numeric PIN. */
-export type Credential = { type: 'password' } | { type: 'pin'; length: 4 | 6 };
+/** How the vault opens: with a master password, a PIN, or no credential. */
+export type Credential = { type: 'password' } | { type: 'pin'; length: 4 | 6 } | { type: 'none' };
 export type CredentialType = Credential['type'];
 export const MASTER_PIN_LENGTHS = [4, 6] as const;
 

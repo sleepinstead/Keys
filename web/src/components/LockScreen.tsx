@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { AnimatePresence, motion, useAnimate } from 'motion/react';
-import { ArrowLeft, ArrowRight, Asterisk, Check, CloudOff, Eye, EyeOff, Grid3x3, Hash, HardDrive, KeyRound, Lock, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Asterisk, Check, CloudOff, Eye, EyeOff, Grid3x3, Hash, HardDrive, KeyRound, Lock, LockOpen, ShieldCheck, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { api, errorMessage, LOCK_EVENT } from '../api.ts';
 import { collapse, dialog, fade } from '../motion.ts';
@@ -169,8 +169,8 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
   const pinComplete = otpLength !== null && digits.length === otpLength;
   const pinWeak = pinComplete && isWeakPin(digits);
   const pinMatches = pinComplete && digitsAgain === digits;
-  const canCreate = kind === 'pin' ? pinComplete && !pinWeak && pinMatches : strongEnough && matches;
-  const canSubmit = !busy && !verified && waitSeconds === 0 && (creating ? canCreate : password.length > 0);
+  const canCreate = kind === 'none' || (kind === 'pin' ? pinComplete && !pinWeak && pinMatches : strongEnough && matches);
+  const canSubmit = !busy && !verified && waitSeconds === 0 && (creating ? canCreate : kind === 'none' || password.length > 0);
 
   const fail = async (err: unknown) => {
     setBusy(false);
@@ -211,7 +211,7 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
 
   function submit(e?: FormEvent) {
     e?.preventDefault();
-    if (!canSubmit && !(creating && canCreate)) return;
+    if (!canSubmit) return;
     if (creating) {
       const value = kind === 'pin' ? digits : password;
       void attempt(() => api.setup(value, kind), () => {
@@ -264,13 +264,21 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
 
   const lede = creating
     ? 'Choose how you’ll unlock. It can’t be recovered if you forget it.'
-    : kind === 'pin'
+    : kind === 'none'
+      ? 'Unlock to open your vault.'
+      : kind === 'pin'
       ? `Enter your ${otpLength}-digit PIN to unlock.`
       : quick && !quick.available
           ? `Enter your ${name}. PIN unlock comes back once you’ve used it.`
           : `Enter your ${name} to unlock.`;
 
-  const formBlock = kind === 'pin' ? (
+  const formBlock = kind === 'none' ? (
+    <form key="no-credential" className="lock-form" onSubmit={submit}>
+      <Button type="submit" variant="primary" size="lg" className="btn-block lock-submit" loading={busy} disabled={!canSubmit} data-autofocus>
+        {creating ? 'Create vault without a password or PIN' : 'Unlock'}
+      </Button>
+    </form>
+  ) : kind === 'pin' ? (
             <form key={`pin-${otpLength}`} className="lock-form" onSubmit={submit}>
               {creating ? (
                 <>
@@ -544,7 +552,7 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
 }
 
 const STEPS = ['Welcome', 'Choose how to unlock', 'Create it'];
-const UNLOCK_KINDS = ['password', 'pin'] as const;
+const UNLOCK_KINDS = ['password', 'pin', 'none'] as const;
 
 /** Three segments: done ones full, the current one filling in. */
 function StepProgress({ step }: { step: number }) {
@@ -651,7 +659,7 @@ function Onboarding({
 
       <section className="onboard-main">
         {/* autoFocus doesn't survive the step swap: focus the new step's field once it's in. */}
-        <AnimatePresence mode="wait" initial={false} onExitComplete={() => document.querySelector<HTMLElement>('.onboard-panel #master, .onboard-panel #setup-pin')?.focus()}>
+        <AnimatePresence mode="wait" initial={false} onExitComplete={() => document.querySelector<HTMLElement>('.onboard-panel #master, .onboard-panel #setup-pin, .onboard-panel .lock-submit[data-autofocus]')?.focus()}>
           <motion.div
             key={step}
             ref={cardRef as React.Ref<HTMLDivElement>}
@@ -673,7 +681,7 @@ function Onboarding({
                     <span className="tile-icon"><Lock size={17} /></span>
                     <span>
                       <strong>Encrypted before it’s saved</strong>
-                      <span>Only your password or PIN can open it.</span>
+                      <span>You can protect your vault with a password or PIN.</span>
                     </span>
                   </li>
                   <li>
@@ -710,12 +718,12 @@ function Onboarding({
                 <h1 ref={heading} tabIndex={-1} className="onboard-title">
                   How will you unlock Keys?
                 </h1>
-                <p className="onboard-lede">You’ll use it every time Keys locks. It can’t be recovered if you forget it.</p>
                 <div className="onboard-options" role="radiogroup" aria-label="Unlock with" onKeyDown={radioKeys(UNLOCK_KINDS, choice.type, (type) => onChoose({ ...choice, type }))}>
                   {(
                     [
                       { type: 'password', icon: <Asterisk size={18} />, title: 'Password', badge: 'Strongest', tone: 'good', text: '10 or more characters. Best if you keep anything important here.' },
                       { type: 'pin', icon: <Hash size={18} />, title: 'PIN', badge: choice.pinLength === 4 && isPin ? 'Weakest' : 'Weaker', tone: choice.pinLength === 4 && isPin ? 'bad' : 'warn', text: `Quick to type. Anyone with a copy of your file could guess it within ${choice.pinLength === 4 ? 'hours' : 'days'}.` },
+                      { type: 'none', icon: <LockOpen size={18} />, title: 'No password or PIN', badge: 'Unprotected', tone: 'bad', text: 'Anyone with access to Keys or a copy of this database can open it.' },
                     ] as const
                   ).map((o) => (
                     <button
@@ -772,8 +780,8 @@ function Onboarding({
             {step === 2 && (
               <>
                 <p className="onboard-eyebrow"><StepProgress step={2} />Create it</p>
-                <h1 className="onboard-title">{isPin ? `Create a ${choice.pinLength}-digit PIN` : 'Create your master password'}</h1>
-                <p className="onboard-lede">{isPin ? 'Avoid anything obvious like 1234, repeats or a year.' : 'Make it long and memorable, or let Keys suggest one. Write it down somewhere safe.'}</p>
+                <h1 className="onboard-title">{choice.type === 'none' ? 'Create your vault' : isPin ? `Create a ${choice.pinLength}-digit PIN` : 'Create your master password'}</h1>
+                <p className="onboard-lede">{choice.type === 'none' ? 'Anyone with access to Keys or a copy of this database can open it.' : isPin ? 'Avoid anything obvious like 1234, repeats or a year.' : 'Make it long and memorable, or let Keys suggest one. Write it down somewhere safe.'}</p>
                 {form}
                 {statusLine}
                 <div className="onboard-actions onboard-actions-back">
