@@ -632,7 +632,6 @@ function Onboarding({
       <div className="onboard-stage" aria-hidden="true">
         <div className="onboard-brand">
           <AppMark size="sm" />
-          <span className="wordmark">Keys</span>
         </div>
         <div className="onboard-dial">
           <svg className="onboard-orbit" viewBox="0 0 200 200">

@@ -190,7 +190,7 @@
     @keyframes in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
     .head { display: flex; align-items: center; gap: 7px; padding: 6px 8px 8px; color: #71717a;
       font-size: 12px; font-weight: 600; }
-    .head img { width: 18px; height: 18px; }
+    .head img { width: auto; height: 12px; }
     .list { display: grid; gap: 2px; max-height: 248px; overflow-y: auto; overscroll-behavior: contain; }
     button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%;
       min-height: 46px; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
@@ -501,7 +501,7 @@
     .view { transition: opacity .16s ${EASE}, transform .16s ${EASE}; }
     .view[data-hidden] { opacity: 0; transform: translateY(4px); }
     .head { display: flex; align-items: flex-start; gap: 11px; }
-    .head img { width: 30px; height: 30px; flex: none; }
+    .head img { width: 30px; height: auto; flex: none; }
     .text { min-width: 0; flex: 1; }
     .title { font-size: 14.5px; font-weight: 600; letter-spacing: -.01em; }
     .sub { margin-top: 1px; color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

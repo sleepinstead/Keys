@@ -183,7 +183,7 @@ export function Monogram({ title, size = 'md', icon }: { seed?: string; title: s
 export function AppMark({ size = 'md' }: { size?: 'sm' | 'md' | 'lg' }) {
   return (
     <span className={`app-mark app-mark-${size}`} aria-hidden="true">
-      <img className="app-mark-tilted" src="/logos/mark-tilted.png" alt="" draggable={false} />
+      <img src="/logos/mark.png" alt="" draggable={false} />
     </span>
   );
 }

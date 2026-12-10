@@ -566,7 +566,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
           </IconButton>
           <span className="brand">
             <AppMark size="sm" />
-            <span className="wordmark">Keys</span>
+            <span className="visually-hidden">Keys</span>
           </span>
           <IconButton label="Search" shortcut={`${modKey}K`} onClick={() => setPaletteOpen(true)}>
             <Search size={18} />
