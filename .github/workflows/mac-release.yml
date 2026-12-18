@@ -1,0 +1,72 @@
+# Publishes the Mac app. Push a tag like `mac-v0.4.0`:
+#   git tag mac-v0.4.0 && git push origin mac-v0.4.0
+# The tag is the version. The workflow builds a universal Keys.app, signs the update with
+# TAURI_SIGNING_PRIVATE_KEY (repository secret), creates the release `mac-v0.4.0`, and points
+# the feed the app checks (release `mac-latest`, asset latest.json) at it.
+name: Mac release
+
+on:
+  push:
+    tags: ['mac-v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Version from the tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#mac-v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          # The server reports this number too (Settings); keep them the same.
+          perl -0pi -e "s/^version = \".*?\"/version = \"$VERSION\"/m" mac/Cargo.toml
+
+      - name: Install
+        run: |
+          npm ci --prefix web
+          npm ci --prefix mac
+
+      - name: Test
+        run: |
+          npm test --prefix web
+          cargo test --manifest-path mac/Cargo.toml -p keys-server
+
+      - name: Build and sign
+        working-directory: mac
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          npm run ui
+          npx tauri build --bundles app --target universal-apple-darwin --config "{\"version\":\"$VERSION\"}"
+
+      - name: Publish
+        run: |
+          set -eu
+          dir=mac/target/universal-apple-darwin/release/bundle/macos
+          tag="$GITHUB_REF_NAME"
+          url="https://github.com/$GITHUB_REPOSITORY/releases/download/$tag/Keys.app.tar.gz"
+          sig=$(cat "$dir/Keys.app.tar.gz.sig")
+          (cd "$dir" && ditto -c -k --keepParent Keys.app "Keys-$VERSION-mac.zip")
+          gh release create "$tag" "$dir/Keys.app.tar.gz" "$dir/Keys.app.tar.gz.sig" "$dir/Keys-$VERSION-mac.zip" \
+            --title "Keys for Mac $VERSION" --generate-notes --latest=false
+          notes=$(gh release view "$tag" --json body --jq .body)
+          jq -n --arg v "$VERSION" --arg n "$notes" --arg d "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg s "$sig" --arg u "$url" \
+            '{version: $v, notes: $n, pub_date: $d, platforms: {"darwin-aarch64": {signature: $s, url: $u}, "darwin-x86_64": {signature: $s, url: $u}}}' > latest.json
+          gh release view mac-latest >/dev/null 2>&1 || \
+            gh release create mac-latest --title "Keys for Mac: update feed" --notes "The Mac app reads latest.json here to find updates. Downloads are in the mac-v* releases." --latest=false
+          gh release upload mac-latest latest.json --clobber
