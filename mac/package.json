@@ -7,10 +7,11 @@
   "scripts": {
     "ui": "npm --prefix ../web run build",
     "icons": "tauri icon icons/appicon.png -o src-tauri/icons && cd src-tauri/icons && rm -rf android ios Square*.png StoreLogo.png icon.ico 64x64.png",
-    "build": "npm run ui && tauri build --bundles app",
+    "build": "npm run ui && TAURI_SIGNING_PRIVATE_KEY=\"$(cat ~/.tauri/keys-updater.key)\" tauri build --bundles app",
     "build:local": "npm run ui && tauri build --bundles app --config '{\"bundle\":{\"createUpdaterArtifacts\":false}}'",
     "dev": "npm run ui && cargo run -p keys-mac",
-    "test": "cargo test -p keys-server"
+    "test": "cargo test -p keys-server",
+    "release": "scripts/release.sh"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.1"

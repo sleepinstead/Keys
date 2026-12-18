@@ -65,23 +65,19 @@ this: its server has no updater.
 
 ### Publishing a version
 
-1. Once: generate the signing key, keep the private key safe, and add it to GitHub.
+Like Crunch, releases are built and published from this Mac. The signing key is
+`~/.tauri/keys-updater.key` (its public half is in `src-tauri/tauri.conf.json`); never commit it.
+
+1. Set the new version in `src-tauri/tauri.conf.json` (and `Cargo.toml`), and write the notes in a file.
+2. Build, sign and publish:
 
    ```bash
-   npx tauri signer generate -w ~/.tauri/keys.key
+   scripts/release.sh notes.md --publish
    ```
 
-   Put the public key (`~/.tauri/keys.key.pub`) in `src-tauri/tauri.conf.json` →
-   `plugins.updater.pubkey`, and the private key and its password in the repository's secrets as
-   `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-2. Each release: push a tag. The tag is the version.
-
-   ```bash
-   git tag mac-v0.4.0 && git push origin mac-v0.4.0
-   ```
-
-   `.github/workflows/mac-release.yml` builds a universal `Keys.app`, signs it, creates the release
-   `mac-v0.4.0` (with a zip for first-time downloads) and updates `latest.json` in `mac-latest`.
+   This creates the GitHub release `mac-v<version>` (with a zip for first installs) and updates
+   `latest.json` in the release `mac-latest`, which every Keys app checks. Without `--publish` it only
+   stages the files in `release/v<version>/`.
 
 Local builds without the private key: `npm run build:local` (no update files; updates are off when
 `pubkey` is empty).
