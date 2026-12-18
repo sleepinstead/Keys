@@ -14,7 +14,7 @@ import { Dial } from './Dial.tsx';
 import { StorageDialog } from './StorageDialog.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
 import type { DialState } from './Dial.tsx';
-import { AppMark, Button, IconButton, OtpInput, RadioGroup, RadioOption, Segmented, StrengthMeter, useStrength } from './ui.tsx';
+import { Button, IconButton, OtpInput, RadioGroup, RadioOption, Segmented, StrengthMeter, useStrength } from './ui.tsx';
 
 
 
@@ -630,9 +630,6 @@ function Onboarding({
       {/* The stage: Keys' own dial, large. It turns a quarter for each step and a tick per key typed,
           and the orbit above it tracks progress through setup. */}
       <div className="onboard-stage" aria-hidden="true">
-        <div className="onboard-brand">
-          <AppMark size="sm" />
-        </div>
         <div className="onboard-dial">
           <svg className="onboard-orbit" viewBox="0 0 200 200">
             <path className="onboard-orbit-track" d={orbitArc(-48, 48)} />

@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["server", "src-tauri"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+
+# Argon2 at 128-512 MiB is far too slow unoptimised; keep the crypto fast in debug builds and tests.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3
+[profile.dev.package.aes-gcm]
+opt-level = 3
+[profile.dev.package.aes]
+opt-level = 3
+[profile.dev.package.zxcvbn]
+opt-level = 3
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

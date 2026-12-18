@@ -1,0 +1,18 @@
+[package]
+name = "keys-mac"
+description = "Keys for Mac: the web UI in a Tauri window, served by the Rust vault server."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+keys-server = { path = "../server" }
+tauri = { version = "2", features = [] }
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+serde_json = "1"
+rust-embed = "8"
+url = "2"
+tauri-plugin-updater = "2"

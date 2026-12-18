@@ -1,0 +1,46 @@
+[package]
+name = "keys-server"
+description = "The Keys vault and its HTTP API (a Rust port of web/server), used by the desktop app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "keys_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "keys-server"
+path = "src/main.rs"
+
+[dependencies]
+aes-gcm = "0.10"
+argon2 = "0.5"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "query", "json"] }
+base64 = "0.22"
+hmac = "0.12"
+hostname = "0.4"
+mime_guess = "2"
+parking_lot = "0.12"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha1 = "0.10"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time", "sync", "signal", "process"] }
+unicode-normalization = "0.1"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+zeroize = "1"
+zxcvbn = "3"
+regex = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+futures-util = "0.3"
+percent-encoding = "2"
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"

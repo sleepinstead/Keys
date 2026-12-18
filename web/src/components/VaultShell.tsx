@@ -20,7 +20,7 @@ import type { Sort } from './EntryList.tsx';
 import { Sidebar, viewKey } from './Sidebar.tsx';
 import type { Filter, View } from './Sidebar.tsx';
 import type { SettingsTarget } from './SettingsView.tsx';
-import { AppMark, Dialog, EmptyState, IconButton, Kbd, Spinner } from './ui.tsx';
+import { Dialog, EmptyState, IconButton, Kbd, Spinner } from './ui.tsx';
 
 /**
  * A page that loads separately (keeping startup small) but is fetched in the background soon after
@@ -564,10 +564,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
           <IconButton ref={menuButton} label="Menu" onClick={() => setNavOpen(true)} aria-expanded={navOpen} aria-controls="main-nav">
             <MenuIcon size={19} />
           </IconButton>
-          <span className="brand">
-            <AppMark size="sm" />
-            <span className="visually-hidden">Keys</span>
-          </span>
+          <span className="brand wordmark">Keys</span>
           <IconButton label="Search" shortcut={`${modKey}K`} onClick={() => setPaletteOpen(true)}>
             <Search size={18} />
           </IconButton>

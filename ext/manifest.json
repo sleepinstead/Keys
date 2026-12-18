@@ -59,8 +59,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "fonts/inter.woff2",
-        "icons/mark.png"
+        "fonts/inter.woff2"
       ],
       "matches": [
         "https://*/*",

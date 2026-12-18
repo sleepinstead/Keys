@@ -936,27 +936,6 @@ select.input-sm.select,
   height: 24px;
 }
 
-.app-mark {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: auto;
-  height: 28px;
-}
-.app-mark-sm {
-  width: auto;
-  height: 28px;
-}
-.app-mark-lg {
-  width: auto;
-  height: 26px;
-}
-.app-mark-sm img {
-  height: 28px;
-}
-.app-mark-lg img {
-  height: 26px;
-}
 
 /* =============================================================== secrets */
 
@@ -4939,12 +4918,6 @@ svg.dial-layer {
 /* ================================================== interaction motion */
 
 
-/* App logo image. */
-.app-mark img {
-  width: auto;
-  height: 28px;
-  transition: opacity 0.18s var(--ease);
-}
 .sidebar .brand {
   height: 40px;
   min-height: 40px;
@@ -5492,16 +5465,6 @@ svg.dial-layer {
   mask-image: radial-gradient(circle at 50% 54%, #000, transparent 62%);
   pointer-events: none;
 }
-.onboard-brand {
-  position: absolute;
-  top: 28px;
-  left: 32px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 15px;
-  font-weight: 650;
-}
 .onboard-dial {
   --dial-size: min(46vh, 34vw, 440px);
   position: relative;
@@ -5786,11 +5749,7 @@ svg.dial-layer {
     --dial-size: 128px;
     margin-top: 26px;
   }
-  .onboard-brand {
-    top: 16px;
-    left: 16px;
-  }
-  .onboard-stage-caption {
+    .onboard-stage-caption {
     display: none;
   }
   .onboard-main {
@@ -6071,4 +6030,79 @@ button.sync-note {
   height: 32px;
   border-radius: var(--r-md);
   font-size: 13px;
+}
+
+/* ------------------------------------------------- update toast (Mac app) */
+
+.update-toast {
+  position: fixed;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  z-index: 199; /* under the other toasts */
+  width: min(320px, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 18px 18px 16px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg-subtle);
+  color: var(--text);
+  box-shadow: var(--shadow-lg);
+  animation: update-toast-in 0.22s var(--ease);
+}
+.update-toast h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.update-toast p {
+  margin: 2px 0 0;
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+.update-toast-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 16px;
+}
+.update-toast-actions button {
+  height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--bg-muted);
+  color: var(--text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s var(--ease), transform 0.1s var(--ease);
+}
+.update-toast-actions button:hover {
+  background: var(--bg-active);
+}
+.update-toast-actions button:active {
+  transform: scale(0.97);
+}
+.update-toast-actions button:focus-visible {
+  outline: 2px solid var(--text-3);
+  outline-offset: 2px;
+}
+.update-toast-actions .update-toast-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.update-toast-actions .update-toast-primary:hover {
+  background: var(--primary-hover);
+}
+@keyframes update-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-toast {
+    animation: none;
+  }
 }

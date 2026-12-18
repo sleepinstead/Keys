@@ -15,6 +15,7 @@ import { cloudFolders, downloadFile, plural, timeAgo, TYPE_LABELS } from '../uti
 import { StorageDialog } from './StorageDialog.tsx';
 import { ColorMenu } from './ColorMenu.tsx';
 import { Select } from './Select.tsx';
+import { UpdatesRow, useUpdates } from '../updates.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
 import { Button, Dialog, Field, IconButton, Input, OtpInput, RadioGroup, RadioOption, Segmented, Spinner, StrengthMeter, Switch, ToggleButton, useStrength, FolderIcon } from './ui.tsx';
 
@@ -30,6 +31,7 @@ const searchTerms = {
   backup: 'backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password',
   categories: 'categories folders manage rename create delete add recolour organize',
   browser: 'browser extension connect pair code disconnect Chrome Edge Brave Chromium autofill',
+  updates: 'updates check for updates version install new release',
 };
 type SettingSection = keyof typeof searchTerms;
 export type SettingsTarget = Extract<SettingSection, 'backup' | 'sharing' | 'browser'>;
@@ -108,6 +110,7 @@ export function SettingsView({
   onStatusChanged: (status: VaultStatus) => void;
 }) {
   const { settings, updateSettings } = useSettings();
+  const updates = useUpdates();
   const save = (patch: Parameters<typeof updateSettings>[0]) => void updateSettings(patch).catch(() => {});
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
   const [browsers, setBrowsers] = useState<BrowserPairing[] | null>(null);
@@ -324,6 +327,11 @@ export function SettingsView({
             {vaultStatus && <StorageSection storage={vaultStatus.storage} credential={vaultStatus.credential} onMoved={refreshStatus} />}
             {vaultStatus && !vaultStatus.storage.isDefault && <SharingSection sync={sync} onMerged={onMerged} />}
             <BackupSection credential={credential} onImported={onImported} />
+            {updates.status && (
+              <Section section="updates" title="Updates">
+                <div className="group"><UpdatesRow updates={updates} /></div>
+              </Section>
+            )}
             <CategoriesSection categories={categories} onChanged={onCategoriesChanged} />
           </VisibleSettings.Provider>
         )}
