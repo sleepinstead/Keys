@@ -19,7 +19,7 @@ differences below.
 - **Extension's "open Keys"** shows a small page that brings the app forward, since no page can hold the
   interface any more.
 - **System panels** for choosing and saving files.
-- **Own update channel**, not published yet. No admin prompt when the app's folder can't be written.
+- **Updates**: no admin prompt when the app's folder can't be written.
 - **macOS 14 or later** (the Tauri app runs on 12).
 - **Icon menu in the editor**: the original's dialog jumps up when it opens. This one stays put.
 - **Settings has an "Updates" section**, as in the Tauri app; the browser reference used here doesn't.
@@ -41,7 +41,7 @@ original's durations and curves and by watching it, not by measuring frames of b
 | A5 | App icon, bundle id of its own, About panel | [~] | Same icon file, own id `app.keys.native`. About panel not opened. |
 | A6 | Server: extension pairing, fill and save on 127.0.0.1:5174 | [x] | A scripted extension client paired, read logins, filled and saved; wrong site 403, bad key 401, locked 401. Not tried from Chrome itself. |
 | A7 | Extension opens Keys at #connect-browser | [~] | The page the extension opens now shows "Open Keys" and brings the app forward with the Connect dialog; tested, but it is one more step than the original. |
-| A8 | Updater: first check 4 s after launch, then every 6 h; signed; installs on quit | [~] | Rust tests find, verify, refuse a bad signature and install an update. Nothing is published on the channel, so a real update and "installs on quit" are untested. |
+| A8 | Updater: first check 4 s after launch, then every 6 h; signed; installs on quit | [x] | Packaged apps updated from a local feed: by Restart and on quit. A changed download was refused and the app left as it was. Not yet run against GitHub itself. |
 | A9 | Update toast: Skip / Later / Restart, "Ready to install." / "Restarting…" | [x] | Ready, installing and Later states shown on screen with a pretend update. |
 | A10 | Data changed on another device: sync poll every 8 s and refresh | [x] | Two copies of the app on one file: the change arrived within 8 s with its message. |
 | A11 | Database unavailable screen (retry, default, connect) | [x] | Side by side: within 0.5 px. Try again, choose a file and built-in database used. |

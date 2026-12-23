@@ -12,6 +12,7 @@ use std::time::Duration;
 const FIRST_CHECK: Duration = Duration::from_secs(4);
 const RECHECK: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_SIZE: usize = 300 << 20;
+const STALLED: Duration = Duration::from_secs(30);
 
 pub struct Config {
     pub current: String,
@@ -130,7 +131,7 @@ impl Updates {
         if !url.starts_with("https://") && !local {
             return Err("the update address isn’t secure".into());
         }
-        let client = reqwest::Client::builder().https_only(!local).build().map_err(|e| e.to_string())?;
+        let client = reqwest::Client::builder().https_only(!local).connect_timeout(STALLED).read_timeout(STALLED).build().map_err(|e| e.to_string())?;
         let mut res = client.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
         let mut out = vec![];
         while let Some(part) = res.chunk().await.map_err(|e| e.to_string())? {

@@ -79,6 +79,28 @@ the conditions. The commands are in `Sources/KeysUI/App/Audit.swift`.
 
 ## Updates
 
-The app looks for `mac-native-latest` on GitHub and accepts only updates signed with the updater key
-(its public half is in `scripts/build.sh`; the private half is `~/.tauri/keys-updater.key`, never commit
-it). Nothing has been published there yet, so a check says it couldn't find an update.
+About 4 seconds after Keys opens, and every 6 hours after that, it checks the update feed on GitHub
+(release `mac-latest`, asset `latest.json`). If there's a newer version it downloads it in the
+background, checks its signature against the public key in `scripts/build.sh`, and offers it:
+
+- **Restart**: replaces the app and reopens it (the vault locks, as on any restart).
+- **Later**: hides the card. The update installs by itself when you quit Keys.
+- **Skip**: never offers that version again. Settings → Updates → Check for updates brings it back.
+
+### Publishing a version
+
+Releases are built, signed and published from this Mac (Apple silicon only). The signing key is
+`~/.tauri/keys-updater.key`; never commit it. Lose it, and installed apps can't be updated any more.
+
+1. Raise the number in `VERSION`, commit, and push to `main`. Write the notes in a file outside the repo.
+2. Build, sign and publish:
+
+   ```bash
+   scripts/release.sh notes.md --publish
+   ```
+
+   This creates the GitHub release `mac-v<version>` (with a zip for first installs), then updates the
+   feed that every Keys app checks. Without `--publish` it only stages the files in `release/v<version>/`.
+
+The app isn't signed with an Apple Developer ID, so macOS blocks the first launch of a downloaded copy:
+allow it in System Settings → Privacy & Security. Updates installed by the app itself aren't affected.

@@ -6,12 +6,13 @@
 #
 # The app and the web server (web/) read the same database and both answer the browser extension on
 # port 5174, so run one at a time.
-# KEYS_BUNDLE_ID, KEYS_SIGN_ID (default: ad hoc), KEYS_UPDATE_URL and KEYS_UPDATE_KEY override the defaults.
+# KEYS_VERSION, KEYS_BUNDLE_ID, KEYS_SIGN_ID (default: ad hoc), KEYS_UPDATE_URL and KEYS_UPDATE_KEY
+# override the defaults.
 set -e
 cd "$(dirname "$0")/.."
-version=$(tr -d '[:space:]' < VERSION)
+version=${KEYS_VERSION:-$(tr -d '[:space:]' < VERSION)}
 id=${KEYS_BUNDLE_ID:-app.keys.native}
-url=${KEYS_UPDATE_URL-https://github.com/sleepinstead/Keys/releases/download/mac-native-latest/latest.json}
+url=${KEYS_UPDATE_URL-https://github.com/sleepinstead/Keys/releases/download/mac-latest/latest.json}
 key=${KEYS_UPDATE_KEY-dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDVGREE3M0Q5QzQxNkM0NDcKUldSSHhCYkUyWFBhWDNHajkyeHNTQWh0WmNVYTBNSFZTZFZzc0VxNW8wa3c1T29pZGJIVTJnc2IK}
 export MACOSX_DEPLOYMENT_TARGET=14.0
 

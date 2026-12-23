@@ -25,3 +25,8 @@ tempfile = "3"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
 tower = { version = "0.5", features = ["util"] }
 zeroize = "1"
+
+# Only for examples/feed.rs, which signs releases; the app itself can only verify.
+[dev-dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+minisign = "=0.7.3" # later 0.7 releases can't open the existing key
