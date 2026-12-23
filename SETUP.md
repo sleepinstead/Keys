@@ -117,7 +117,7 @@ Fills your logins on websites and offers to save new ones, in Chrome, Edge, Brav
 
 ### Install
 
-1. Download `Keys-extension-1.0.0.zip` from the [latest release](https://github.com/sleepinstead/Keys/releases/latest) and unzip it somewhere it can stay. Or use the `ext` folder of this repository.
+1. Download `Keys-extension-0.0.1.zip` from the [extension release](https://github.com/sleepinstead/Keys/releases/tag/extension-v0.0.1) and unzip it somewhere it can stay. Or use the `ext` folder of this repository.
 2. Open `chrome://extensions` (`edge://extensions` in Edge) and turn on **Developer mode**.
 3. Choose **Load unpacked** and pick the unzipped folder or the repository’s `ext` folder.
 4. Pin Keys to the toolbar from the puzzle-piece menu.

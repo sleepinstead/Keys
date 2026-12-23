@@ -5,5 +5,4 @@ const open = () => {
   void fetch('/native/open', { method: 'POST', headers: { 'x-keys-request': '1' }, body: what }).catch(() => {});
 };
 addEventListener('hashchange', () => { if (location.hash) open(); });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) open(); });
 open();

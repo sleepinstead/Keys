@@ -124,6 +124,9 @@ async function state() {
     return { state: 'unpaired', server, pairing: live, expired: !live && (pairingExpired || Boolean(pairing)) };
   };
   if (!token) {
+    // The code may have been typed into Keys since the last look.
+    const { pairing } = await chrome.storage.session.get('pairing');
+    if (pairing && (await pollPairing().catch(() => null))?.status === 'approved') return state();
     // Still reachable, and new enough? Tells "not running" apart from "not connected yet".
     try {
       await keys('/status');
@@ -149,14 +152,37 @@ async function startPairing() {
   await chrome.storage.session.remove('pairingExpired');
   const pairing = await keys('/pair', { method: 'POST', body: { name: platform ? `${brand} on ${platform}` : brand } });
   await chrome.storage.session.set({ pairing });
+  void watchPairing();
   return pairing;
 }
 
-/** Checks whether the person typed the code into Keys yet. */
-async function pollPairing() {
+/**
+ * Typing the code into Keys closes the popup, so the worker asks too: Keys hands the pairing over
+ * once, and only for 3 minutes. (Chrome stopping the worker is fine: it starts this again.)
+ */
+let watching = false;
+async function watchPairing() {
+  if (watching) return;
+  watching = true;
+  try {
+    while ((await chrome.storage.session.get('pairing')).pairing) {
+      await pollPairing().catch(() => {}); // Keys may be restarting
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  } finally {
+    watching = false;
+  }
+}
+
+/** Checks whether the person typed the code into Keys yet. One check at a time: the answer comes only once. */
+let polling = null;
+const pollPairing = () => (polling ??= checkPairing().finally(() => (polling = null)));
+async function checkPairing() {
   const { pairing } = await chrome.storage.session.get('pairing');
-  if (!pairing) return { status: 'expired' };
+  if (!pairing) return { status: (await getKey()) ? 'approved' : 'expired' };
   const res = await keys(`/pair/${encodeURIComponent(pairing.requestId)}`);
+  // Cancelled, or a new code was asked for, meanwhile.
+  if ((await chrome.storage.session.get('pairing')).pairing?.requestId !== pairing.requestId) return { status: 'pending' };
   if (res.status === 'approved') {
     await chrome.storage.session.remove('pairingExpired');
     await setKey(await sha256(res.token));
@@ -168,8 +194,9 @@ async function pollPairing() {
   return { status: res.status };
 }
 
-/** Opens Keys, reusing its tab if one is open. */
-async function openApp(hash = '') {
+/** Opens Keys, reusing its tab if one is open. The hash tells a tab that's already in front to act again. */
+async function openApp(hash) {
+  hash ||= '#open';
   let appUrl;
   try {
     appUrl = (await state()).appUrl;
@@ -183,7 +210,7 @@ async function openApp(hash = '') {
   const origin = checkedServer(appUrl); // only ever a page on this computer
   const [existing] = await chrome.tabs.query({ url: `${origin}/*` });
   if (existing?.id !== undefined) {
-    await chrome.tabs.update(existing.id, { active: true, ...(hash ? { url: `${origin}/${hash}` } : {}) });
+    await chrome.tabs.update(existing.id, { active: true, url: `${origin}/${hash}` });
     if (existing.windowId !== undefined) await chrome.windows.update(existing.windowId, { focused: true });
   } else {
     await chrome.tabs.create({ url: `${origin}/${hash}` });
@@ -332,6 +359,11 @@ async function fromPage(msg, sender) {
         await chrome.storage.session.remove(`pending:${tabId}`);
         let check;
         try {
+          // No username on the page (changing a password, say): it's the one login saved for this site.
+          if (!username) {
+            const { logins } = await keys(`/logins?url=${encodeURIComponent(sender.url)}`);
+            if (logins.length === 1) username = logins[0].username;
+          }
           check = await keys('/save/check', { method: 'POST', body: { url: sender.url, username, password }, sensitive: true });
         } catch (e) {
           // Locked (auto-lock is common): still ask; saving tells the person to unlock first.
@@ -409,11 +441,12 @@ async function fromPopup(msg) {
     case 'keys:copied':
       return scheduleClipboardClear(msg.seconds, msg.digest);
     case 'keys:open-app':
-      await openApp(msg.hash ?? '');
+      await openApp(msg.hash);
       return { ok: true };
     case 'keys:set-server': {
-      const url = new URL(msg.server);
-      if (!LOOPBACK.includes(url.hostname) || url.protocol !== 'http:') {
+      const raw = /^[a-z][a-z0-9+.-]*:\/\//i.test(msg.server) ? msg.server : `http://${msg.server}`;
+      const url = URL.canParse(raw) ? new URL(raw) : null;
+      if (!url || !LOOPBACK.includes(url.hostname) || url.protocol !== 'http:') {
         throw new KeysError('Keys only runs on this computer: use http://127.0.0.1 or http://localhost', 'BAD_SERVER');
       }
       await chrome.storage.local.set({ server: url.origin });
@@ -467,6 +500,7 @@ async function sweepPending() {
 chrome.alarms.create(SWEEP_ALARM, { periodInMinutes: 1 });
 chrome.alarms.onAlarm.addListener((alarm) => alarm.name === SWEEP_ALARM && void sweepPending());
 void sweepPending();
+void watchPairing(); // still waiting for a code when Chrome stopped this worker
 
 // A closed tab's pending login goes with it.
 chrome.tabs.onRemoved.addListener((tabId) => {

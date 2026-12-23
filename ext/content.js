@@ -31,6 +31,7 @@
   let cache = null; // { at, result }: only an unlocked answer is reused, briefly
   let shownAt = 0; // clicks right after a menu or prompt appears are ignored (a page could time a decoy over it)
   const typed = new WeakMap(); // field → the value the person last typed into it themselves
+  const secret = new WeakSet(); // password boxes typed into: still passwords after "Show password" turns them into text
   const keysFilled = new WeakSet(); // fields Keys filled: nothing new to save there
   const fresh = () => performance.now() - shownAt < 450;
   // The person's last click or Tab: the menu opens only for focus they caused, never for a page's own focus() calls.
@@ -73,13 +74,17 @@
   const scopeOf = (input) => input.form ?? input.getRootNode();
   const inputsIn = (scope) => [...scope.querySelectorAll('input')].filter(usable);
 
+  /** Card codes and one-time codes are often password boxes too: never filled, never offered for saving. */
+  const isCode = (i) =>
+    /one-time-code|\bcc-/.test(autoOf(i)) || /(^|[^a-z])(otp|totp|2fa|mfa|cvv|cvc|csc)|(security|verification).?code/i.test(`${i.name} ${i.id}`);
+  const isPassword = (i) => i instanceof HTMLInputElement && (typeOf(i) === 'password' || secret.has(i)) && !isCode(i);
   /** A password box someone signs in with, not one they're choosing (sign-up, change password). */
-  const isCurrentPassword = (i) => i instanceof HTMLInputElement && typeOf(i) === 'password' && !autoOf(i).includes('new-password');
+  const isCurrentPassword = (i) => isPassword(i) && !autoOf(i).includes('new-password');
   const passwordsIn = (scope) => inputsIn(scope).filter(isCurrentPassword);
 
   /** Looks like a username or email box. `strict` also needs a password box beside it, or a clear label. */
   function isUsernameField(i, strict = true) {
-    if (!(i instanceof HTMLInputElement) || !TEXTLIKE.includes(typeOf(i))) return false;
+    if (!(i instanceof HTMLInputElement) || !TEXTLIKE.includes(typeOf(i)) || secret.has(i) || isCode(i)) return false;
     const auto = autoOf(i);
     if (auto.includes('username') || auto === 'email' || auto.includes('webauthn')) return true;
     if (auto.includes('new-password') || auto === 'off' && !USERNAME_HINT.test(i.name + i.id)) return false;
@@ -108,7 +113,7 @@
   function usernameBefore(password) {
     const inputs = inputsIn(scopeOf(password));
     const before = inputs.slice(0, inputs.indexOf(password)).reverse();
-    return before.find((i) => isUsernameField(i, false)) ?? before.find((i) => TEXTLIKE.includes(typeOf(i))) ?? null;
+    return before.find((i) => isUsernameField(i, false)) ?? before.find((i) => TEXTLIKE.includes(typeOf(i)) && !isPassword(i) && !isCode(i)) ?? null;
   }
 
   /** The password box that goes with a username box: the first one after it, in the same form. */
@@ -315,11 +320,30 @@
     });
   }
 
+  // Sign-in boxes built by the site itself count too: many close on any click outside them.
+  const DIALOG = 'dialog[open], [popover], [role="dialog"], [aria-modal="true"]';
+  /** The dialog a field is in, looking out through shadow roots. */
+  function dialogOf(el) {
+    for (let n = el; n; n = n.getRootNode().host) {
+      const found = n.closest(DIALOG);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  /** What happens inside Keys' own menu and prompt stays there: a page closing its sign-in box on "outside" clicks never sees them. */
+  function keepInside(shadow) {
+    for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'focusin', 'keydown', 'keyup']) {
+      shadow.addEventListener(type, (e) => e.stopPropagation());
+    }
+  }
+
   function show(anchor, rows) {
     close();
     field = anchor;
     host = document.createElement('keys-autofill');
     root = host.attachShadow({ mode: 'closed' }); // page scripts can't read the names in it
+    keepInside(root);
     const style = document.createElement('style');
     style.textContent = STYLE;
     menuEl = document.createElement('div');
@@ -348,7 +372,7 @@
     menuEl.append(head, list, foot);
     root.append(style, menuEl);
     // Inside a sign-in dialog the menu has to live in the dialog too, or the dialog makes it unclickable.
-    (anchor.closest('dialog[open]') ?? document.documentElement).append(host);
+    (dialogOf(anchor) ?? document.documentElement).append(host);
     // The top layer puts it above modal dialogs and popovers, whatever their z-index.
     if (host.showPopover) {
       host.setAttribute('popover', 'manual');
@@ -365,12 +389,13 @@
   }
 
   async function offer(anchor, kind) {
+    const before = anchor.value;
     // An unlocked answer is reused for 10 s; any other only for 2 s ("locked" must clear soon after
     // unlocking), which also keeps a page focusing fields in a loop from flooding Keys.
     if (!cache || Date.now() - cache.at > (cache.result?.ok && cache.result.result.state === 'unlocked' ? 10_000 : 2000)) {
       cache = { at: Date.now(), result: await ask({ type: 'keys:page-logins' }) };
     }
-    if (field !== anchor || deepActive() !== anchor) return;
+    if (field !== anchor || deepActive() !== anchor || anchor.value !== before) return;
     present(anchor, kind, cache.result);
   }
 
@@ -410,14 +435,15 @@
     // Not connected, Keys not running, or nothing saved here: stay quiet rather than nag.
   }
 
+  let offering = null; // the field Keys is being asked about
   function maybeOffer(el, byPerson = false) {
     if (!alive() || filling) return;
     const recent = performance.now() - gesture.at < 1000;
     if (!byPerson && !(recent && (gesture.tab || gesture.target === el))) return;
     const kind = loginKind(el);
-    if (!kind) return;
-    field = el;
-    void offer(el, kind);
+    if (!kind || offering === el) return;
+    field = offering = el;
+    void offer(el, kind).finally(() => (offering = null));
   }
 
   // ------------------------------------------------------------------ offer to save
@@ -432,7 +458,7 @@
    * new-password, or the value typed twice for confirmation), not the current one above it.
    */
   function submittedPassword(scope) {
-    const filled = inputsIn(scope).filter((i) => typeOf(i) === 'password' && i.value);
+    const filled = inputsIn(scope).filter((i) => isPassword(i) && i.value);
     if (!filled.length) return null;
     const marked = filled.find((i) => autoOf(i).includes('new-password'));
     if (marked) return marked;
@@ -441,26 +467,28 @@
   }
 
   let lastUsername = ''; // from an earlier step of a multi-step sign-in, typed on this page
-  let usernameTimer;
-  // Kept by the extension for this tab too, since the password step is often a new page.
-  const rememberUsername = () => {
-    clearTimeout(usernameTimer);
-    usernameTimer = setTimeout(() => void ask({ type: 'keys:page-username', username: lastUsername }), 600);
-  };
 
-  function capture(from) {
+  /** `afterClick`: sent a moment later, unless the button turned out to be "Show password". */
+  function capture(from, afterClick = false) {
     const scope = from?.form ?? (from instanceof Element ? scopeOf(from) : document);
     const pass = submittedPassword(scope) ?? submittedPassword(document);
     // Only what the person typed: a page setting values from script, or a login Keys filled, isn't offered.
     if (!pass || typed.get(pass) !== pass.value || keysFilled.has(pass)) return;
     const user = usernameBefore(pass);
     const username = (user && isUsernameField(user, false) ? user.value.trim() : '') || lastUsername;
-    const fingerprint = `${username}\n${pass.value}`;
+    const password = pass.value;
+    const startPath = location.origin + location.pathname; // "?error=1" or a #hash on the same page isn't a success
+    if (!afterClick) return sendCapture(pass, username, password, startPath);
+    const type = typeOf(pass);
+    setTimeout(() => typeOf(pass) === type && sendCapture(pass, username, password, startPath), 0);
+  }
+
+  function sendCapture(pass, username, password, startPath) {
+    const fingerprint = `${username}\n${password}`;
     if (fingerprint === lastCaptured) return;
     lastCaptured = fingerprint;
     if (saveHost) closeSave(true);
-    const startPath = location.origin + location.pathname; // "?error=1" or a #hash on the same page isn't a success
-    void ask({ type: 'keys:page-captured', username, password: pass.value }).then((res) => {
+    void ask({ type: 'keys:page-captured', username, password }).then((res) => {
       if (!res?.ok || !res.result.offer) return;
       // Ask only once the sign-in has gone through: the page moved on, or the form went away.
       // If the form is still there a few seconds later the password was probably wrong, so stay quiet
@@ -579,6 +607,7 @@
     const hostEl = document.createElement('keys-save');
     saveHost = hostEl;
     const shadow = hostEl.attachShadow({ mode: 'closed' });
+    keepInside(shadow);
     const style = document.createElement('style');
     style.textContent = SAVE_STYLE;
     const card = document.createElement('div');
@@ -713,6 +742,16 @@
     },
     true,
   );
+  // Focus moving between two fields of one web component never reaches the document: look after each click and Tab.
+  const checkShadowFocus = () =>
+    setTimeout(() => {
+      const el = deepActive();
+      if (!(el?.getRootNode() instanceof ShadowRoot)) return;
+      if (host && el !== field && el !== host) close();
+      if (!host && el instanceof HTMLInputElement) maybeOffer(el);
+    }, 0);
+  document.addEventListener('mousedown', (e) => e.isTrusted && checkShadowFocus(), true);
+  document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Tab' && checkShadowFocus(), true);
   document.addEventListener('pointerdown', (e) => e.isTrusted && (gesture = { at: performance.now(), target: e.composedPath()[0], tab: false }), true);
   document.addEventListener('keydown', (e) => e.isTrusted && e.key === 'Tab' && (gesture = { at: performance.now(), target: null, tab: true }), true);
   document.addEventListener(
@@ -722,7 +761,7 @@
       // Focus moving from the field into the menu (arrow keys) keeps it open; anything else closes it.
       setTimeout(() => {
         const active = deepActive();
-        if (host && active !== field && document.activeElement !== host) close();
+        if (host && active !== field && active !== host) close();
       }, 0);
     },
     true,
@@ -768,13 +807,16 @@
       if (!e.isTrusted || !(el instanceof HTMLInputElement)) return;
       typed.set(el, el.value);
       keysFilled.delete(el);
-      if (isUsernameField(el, false) && el.value.trim()) {
-        lastUsername = el.value.trim();
-        rememberUsername();
-      }
+      if (typeOf(el) === 'password') secret.add(el);
+      if (host && el === field) close(); // typing it themselves: the menu would only cover the next field
+      if (isUsernameField(el, false) && el.value.trim()) lastUsername = el.value.trim();
     },
     true,
   );
+  // Kept by the extension for this tab too, since the password step is often a new page.
+  const keepUsername = () => lastUsername && void ask({ type: 'keys:page-username', username: lastUsername });
+  document.addEventListener('change', (e) => e.isTrusted && keepUsername(), true);
+  window.addEventListener('pagehide', keepUsername); // a web component's change event never gets out of it
 
   // Sending a login form: a real submit, Enter in a field, or a click on its button
   // (many sites sign in with script instead of submitting the form).
@@ -784,18 +826,18 @@
     'keydown',
     (e) => {
       const el = e.composedPath()[0];
-      if (e.isTrusted && alive() && e.key === 'Enter' && el instanceof HTMLInputElement && loginKind(el) !== null) capture(el);
+      if (e.isTrusted && alive() && e.key === 'Enter' && el instanceof HTMLInputElement && (isPassword(el) || loginKind(el) !== null)) capture(el);
     },
     true,
   );
   document.addEventListener(
     'click',
     (e) => {
-      if (!alive() || !e.isTrusted || !document.querySelector('input[type="password"]')) return;
+      if (!alive() || !e.isTrusted) return;
       const b = e.composedPath()[0]?.closest?.('button, input[type="submit"], [role="button"]');
       if (!b || b.closest('keys-autofill, keys-save')) return;
       const label = `${b.textContent} ${b.getAttribute('value') ?? ''} ${b.getAttribute('aria-label') ?? ''}`.toLowerCase();
-      if (b.type === 'submit' || /sign ?in|log ?in|continue|next|sign ?up|register|create|submit/.test(label)) capture(b);
+      if (b.type === 'submit' || /sign ?in|log ?in|continue|next|sign ?up|register|create|submit/.test(label)) capture(b, true);
     },
     true,
   );
@@ -803,7 +845,7 @@
   void ask({ type: 'keys:page-pending' }).then((res) => {
     const offer = res?.ok && res.result.offer;
     if (!offer) return;
-    if (res.result.samePage && inputsIn(document).some((input) => typeOf(input) === 'password')) {
+    if (res.result.samePage && inputsIn(document).some(isPassword)) {
       void ask({ type: 'keys:page-dismiss', offerId: offer.id });
       return;
     }
