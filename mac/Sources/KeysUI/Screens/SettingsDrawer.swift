@@ -131,7 +131,7 @@ func weakPin(_ pin: String, _ length: Int) -> Bool { pin.count == length && Core
 
 /// A new PIN and its confirmation, with a reveal toggle and a weak-PIN check.
 struct NewPinFields: View {
-    var id: String, length: Int
+    var id: String, length: Int, auto = false
     @Binding var value: String
     @Binding var again: String
     var submit: () -> Void
@@ -142,7 +142,7 @@ struct NewPinFields: View {
         VStack(spacing: 16) {
             VStack(spacing: 7) {
                 RevealHead(label: "New PIN", show: $show)
-                DigitField("New \(length)-digit PIN", length: length, value: Binding { value } set: { value = $0; if $0.count < length { again = "" } }, masked: !show, invalid: weak, small: true, key: id + "-new", onSubmit: submit) { v in
+                DigitField("New \(length)-digit PIN", length: length, value: Binding { value } set: { value = $0; if $0.count < length { again = "" } }, masked: !show, invalid: weak, auto: auto, small: true, key: id + "-new", onSubmit: submit) { v in
                     if !weakPin(v, length) { DispatchQueue.main.async { focusControl(id + "-again") } }
                 }
                 if weak { Txt("Too easy to guess. Avoid patterns like 1234, repeats and years.", 12.5, 400, pal.dangerText, align: .center) }
@@ -277,7 +277,7 @@ struct SettingsDrawer: View {
                     }
                 }
                 if locking.contains("idle") { select("Lock after inactivity", nil, [(1, "1 min"), (5, "5 min"), (15, "15 min"), (30, "30 min"), (60, "1 hr"), (240, "4 hr")], s.autoLockMinutes, "autoLockMinutes") }
-                if locking.contains("background") { select("Lock in the background", "Starts when you switch tabs or minimise the window", [(0, "Never"), (10, "10 sec"), (60, "1 min"), (300, "5 min")], s.lockOnHiddenSeconds, "lockOnHiddenSeconds") }
+                if locking.contains("background") { select("Lock in the background", "Starts when you hide, cover or minimise the window", [(0, "Never"), (10, "10 sec"), (60, "1 min"), (300, "5 min")], s.lockOnHiddenSeconds, "lockOnHiddenSeconds") }
                 if locking.contains("clipboard") { select("Clear copied secrets", "Wipes passwords and codes from the clipboard", [(10, "10 sec"), (30, "30 sec"), (60, "1 min"), (120, "2 min"), (0, "Never")], s.clipboardClearSeconds, "clipboardClearSeconds") }
             }
         }
@@ -360,7 +360,7 @@ struct SettingsDrawer: View {
 
     private func updates(_ u: UpdateStatus) -> some View {
         let v = u.version ?? ""
-        let desc = u.state == "downloading" ? "Downloading Keys \(v)…" : u.state == "ready" ? "Keys \(v) is ready to install." : u.state == "installing" ? "Installing Keys \(v)…" : note.isEmpty ? "You have Keys \(u.current ?? "")." : note
+        let desc = u.state == "downloading" ? "Downloading Keys \(v)…" : u.state == "ready" ? u.error ?? "Keys \(v) is ready to install." : u.state == "installing" ? "Installing Keys \(v)…" : note.isEmpty ? "You have Keys \(u.current ?? "")." : note
         return SetRow("Updates", desc) {
             if u.state == "ready" { Btn("Install and restart", .primary, .sm) { app.updates.run("install") } } else {
                 Btn("Check for updates", .outline, .sm, loading: checking, disabled: u.state == "downloading" || u.state == "installing") {

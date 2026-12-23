@@ -247,7 +247,9 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
           lastSync.current = key;
           setSync(next);
         }
-        if (revision.current !== null && next.revision !== revision.current) {
+        // A revision is "file#number": after moving the database it's another file with the same items.
+        const sameFile = revision.current?.replace(/#\d+$/, '') === next.revision.replace(/#\d+$/, '');
+        if (sameFile && next.revision !== revision.current) {
           await Promise.all([loadEntries(), loadCategories()]);
           setDetailVersion((v) => v + 1);
           refreshAudit();
@@ -525,7 +527,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
         e.preventDefault();
         setView((v) => (v.kind === 'items' ? v : { kind: 'items', filter: { kind: 'all' } }));
         window.setTimeout(() => searchRef.current?.focus(), 0);
-      } else if (e.key === 'n') {
+      } else if (e.key.toLowerCase() === 'n') {
         e.preventDefault();
         create('login');
       } else if (
@@ -543,7 +545,7 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
         setSelectedId(next.id);
         // Focus follows, so the next arrow is handled by the list itself (and the row scrolls into view).
         requestAnimationFrame(() => requestAnimationFrame(() => document.querySelector<HTMLElement>(`.entry-list [data-entry-id="${CSS.escape(next.id)}"]`)?.focus({ preventScroll: false })));
-      } else if (e.key === 'e' && selectedRef.current) {
+      } else if (e.key.toLowerCase() === 'e' && viewRef.current.kind === 'items' && selectedRef.current) {
         e.preventDefault();
         void api.entry(selectedRef.current).then((entry) => openRef.current(entry), () => {});
       } else if (e.key === 'Escape' && (selectedRef.current || document.activeElement?.closest('.entry-row, .nav-item'))) {

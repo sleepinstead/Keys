@@ -211,6 +211,8 @@ extension View {
     func unregister(_ a: FocusAnchor) { anchors.remove(a); if current === a { a.state.on = false; a.state.ring = false; current = nil } }
     func newLayer() -> Int { nextLayer += 1; return nextLayer }
     func open(_ layer: Int) { if !layers.contains(layer) { layers.append(layer) } }
+    /// Locking leaves every dialog behind at once, so the lock screen's field can take the focus while they fade.
+    func closeAll() { blur(); layers = [0] }
     func close(_ layer: Int) { layers.removeAll { $0 == layer && $0 != 0 } }
 
     func ordered(_ layer: Int? = nil) -> [FocusAnchor] {
@@ -243,6 +245,7 @@ extension View {
         if let field = a.field?() {
             if !(field === window?.firstResponder || (window?.firstResponder as? NSTextView)?.delegate === field) {
                 window?.makeFirstResponder(field)
+                a.scrollToVisible(a.bounds.insetBy(dx: 0, dy: -8))
                 // Tab selects what's there; focus given by the app leaves the caret at the end, as on the web.
                 if visible != true, let e = window?.firstResponder as? NSTextView { e.selectedRange = NSRange(location: (e.string as NSString).length, length: 0) }
             }
@@ -361,7 +364,14 @@ struct Focusable: NSViewRepresentable {
 final class AnchorBox { weak var view: FocusAnchor?; var field: (() -> NSView?)? }
 
 @MainActor func focusControl(_ key: String, visible: Bool? = nil) {
-    DispatchQueue.main.async { if let a = FocusCenter.shared.ordered().first(where: { $0.key == key }) { FocusCenter.shared.focus(a, visible: visible) } }
+    let c = FocusCenter.shared
+    func look() -> Bool { guard let a = c.ordered().first(where: { $0.key == key }) else { return false }; c.focus(a, visible: visible); return true }
+    DispatchQueue.main.async {
+        if look() { return }
+        // A control that has just appeared may not be laid out yet: look again for 0.3 s, unless the focus moves.
+        weak var was = c.current
+        Task { for _ in 0 ..< 6 { try? await Task.sleep(for: .milliseconds(50)); if c.current !== was || look() { return } } }
+    }
 }
 
 // ---------------------------------------------------------------- menu rows

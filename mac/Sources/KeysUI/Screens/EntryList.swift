@@ -68,7 +68,6 @@ struct EntryList: View {
             }
             if picking { bulkBar(entries) }
         }
-        .padding(.bottom, narrow ? 40 : 0)
         .overlay(alignment: .trailing) { if !narrow { pal.border.color.frame(width: 1) } }
         .onKeys { k in filterKey(k, entries) }
         .onChange(of: vault.listTitle) { _, _ in self.stop() }

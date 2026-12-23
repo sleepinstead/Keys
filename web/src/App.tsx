@@ -9,7 +9,6 @@ import { StorageUnavailable } from './components/StorageDialog.tsx';
 import { VaultShell } from './components/VaultShell.tsx';
 import { ErrorBoundary } from './components/ErrorScreen.tsx';
 import { fade } from './motion.ts';
-import { UpdateToast } from './updates.tsx';
 
 export function applyAppearance(a: Appearance) {
   const root = document.documentElement;
@@ -149,7 +148,6 @@ function AppContent() {
         <ConfirmProvider>
           {/* Screens are fixed layers: the new one crossfades over the old. */}
           <AnimatePresence>{screen}</AnimatePresence>
-          <UpdateToast />
         </ConfirmProvider>
       </ToastProvider>
     </MotionConfig>

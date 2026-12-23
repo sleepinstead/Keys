@@ -78,7 +78,7 @@ struct Question { var title: String; var body: String?; var confirm: String; var
         clearToasts()
         answer(false)
         TipCenter.shared.hide()
-        FocusCenter.shared.blur()
+        FocusCenter.shared.closeAll()
         vault?.stop()
         vault = nil
         status?.unlocked = false

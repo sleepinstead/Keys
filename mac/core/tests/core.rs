@@ -140,8 +140,33 @@ async fn an_update_is_found_offered_and_installed() {
     u.skip();
     assert_eq!(u.status()["state"], "none");
     assert_eq!(u.check().await["state"], "ready", "asking by hand brings it back");
+
+    // An install that fails (here: the app was moved away) says why and can be tried again.
+    let away = dir.join("Away.app");
+    std::fs::rename(&bundle, &away).unwrap();
+    u.install().unwrap();
+    u.install_on_exit(); // quitting waits for the install under way
+    let s = u.status();
+    assert_eq!((&s["state"], &s["version"]), (&json!("ready"), &json!("9.9.9")));
+    assert!(s["error"].as_str().unwrap().contains("couldn’t be installed"), "{s}");
+    std::fs::rename(&away, &bundle).unwrap();
+
     u.install().unwrap();
     assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap(), "restart");
     assert_eq!(std::fs::read_to_string(bundle.join("Contents/MacOS/Keys")).unwrap(), "new\n");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left behind");
+}
+
+#[tokio::test]
+async fn no_release_yet_is_not_an_error() {
+    scratch();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/latest.json", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, axum::Router::new()).await.unwrap() });
+    let at = |url: String| updates::Updates::new(updates::Config { current: "0.0.1".into(), url, key: KEY.into(), bundle: "/nowhere/Keys.app".into() }, Arc::new(|_: &str| {}));
+    use keys_server::Updates;
+    assert_eq!(at(url).check().await["state"], "none");
+    let s = at("http://127.0.0.1:1/latest.json".into()).check().await;
+    assert_eq!(s["state"], "error");
+    assert!(!s["error"].as_str().unwrap().contains("127.0.0.1"), "no addresses in what the person reads: {s}");
 }

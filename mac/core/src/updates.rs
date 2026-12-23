@@ -24,7 +24,8 @@ pub struct Config {
 enum Phase {
     None,
     Downloading { version: String },
-    Ready { version: String, notes: Value, bytes: Vec<u8> },
+    /// `problem`: why the last try to install it failed.
+    Ready { version: String, notes: Value, bytes: Vec<u8>, problem: Option<String> },
     Installing { version: String },
     Failed { message: String },
 }
@@ -39,6 +40,8 @@ pub struct Updates {
     config: Config,
     events: Events,
     state: Mutex<State>,
+    /// The install under way, so quitting waits for it instead of stopping it half-way.
+    installing: Mutex<Option<std::thread::JoinHandle<()>>>,
     me: std::sync::Weak<Updates>,
 }
 
@@ -108,6 +111,7 @@ impl Updates {
             config,
             events,
             state: Mutex::new(State { phase: Phase::None, dismissed: false, skipped: read_skipped() }),
+            installing: Mutex::new(None),
             me: me.clone(),
         })
     }
@@ -126,28 +130,40 @@ impl Updates {
         }
     }
 
-    async fn fetch(url: &str, max: usize) -> Result<Vec<u8>, String> {
+    /// None: there's nothing at that address.
+    async fn fetch(url: &str, max: usize) -> Result<Option<Vec<u8>>, String> {
         let local = url.starts_with("http://127.0.0.1:");
         if !url.starts_with("https://") && !local {
             return Err("the update address isn’t secure".into());
         }
         let client = reqwest::Client::builder().https_only(!local).connect_timeout(STALLED).read_timeout(STALLED).build().map_err(|e| e.to_string())?;
-        let mut res = client.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+        let offline = |_| "the update server can’t be reached. Check your internet connection".to_string();
+        let mut res = client.get(url).send().await.map_err(offline)?;
+        if res.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !res.status().is_success() {
+            return Err(format!("the update server answered {}", res.status().as_u16()));
+        }
         let mut out = vec![];
-        while let Some(part) = res.chunk().await.map_err(|e| e.to_string())? {
+        while let Some(part) = res.chunk().await.map_err(offline)? {
             out.extend_from_slice(&part);
             if out.len() > max {
                 return Err("the update is too large".into());
             }
         }
-        Ok(out)
+        Ok(Some(out))
     }
 
     async fn look(&self) -> Result<(), String> {
         if self.config.key.is_empty() || self.config.url.is_empty() {
             return Err("updates aren’t set up in this build".into());
         }
-        let feed: Value = serde_json::from_slice(&Self::fetch(&self.config.url, 1 << 20).await?).map_err(|_| "the update feed can’t be read")?;
+        let Some(feed) = Self::fetch(&self.config.url, 1 << 20).await? else {
+            self.state.lock().unwrap().phase = Phase::None; // nothing has been released yet
+            return Ok(());
+        };
+        let feed: Value = serde_json::from_slice(&feed).map_err(|_| "the update feed can’t be read")?;
         let version = feed["version"].as_str().unwrap_or("").trim_start_matches('v').to_string();
         let target = if cfg!(target_arch = "aarch64") { "darwin-aarch64" } else { "darwin-x86_64" };
         let build = &feed["platforms"][target];
@@ -159,24 +175,25 @@ impl Updates {
             }
             s.phase = Phase::Downloading { version: version.clone() };
         }
-        let bytes = Self::fetch(build["url"].as_str().unwrap_or(""), MAX_SIZE).await?;
+        let bytes = Self::fetch(build["url"].as_str().unwrap_or(""), MAX_SIZE).await?.ok_or("the update can’t be downloaded")?;
         verify(&bytes, build["signature"].as_str().unwrap_or(""), &self.config.key, &version)?;
         let mut s = self.state.lock().unwrap();
         if s.skipped.as_deref() == Some(&version) {
             s.phase = Phase::None;
         } else {
             s.dismissed = false;
-            s.phase = Phase::Ready { version, notes: feed["notes"].clone(), bytes };
+            s.phase = Phase::Ready { version, notes: feed["notes"].clone(), bytes, problem: None };
         }
         Ok(())
     }
 
-    fn take_ready(&self) -> Option<Vec<u8>> {
+    /// The downloaded update, now marked as installing.
+    fn take_ready(&self) -> Option<(String, Value, Vec<u8>)> {
         let mut s = self.state.lock().unwrap();
         match std::mem::replace(&mut s.phase, Phase::None) {
-            Phase::Ready { version, bytes, .. } => {
-                s.phase = Phase::Installing { version };
-                Some(bytes)
+            Phase::Ready { version, notes, bytes, .. } => {
+                s.phase = Phase::Installing { version: version.clone() };
+                Some((version, notes, bytes))
             }
             other => {
                 s.phase = other;
@@ -187,7 +204,11 @@ impl Updates {
 
     /// Called as Keys quits: a downloaded update the person didn't skip goes in now.
     pub fn install_on_exit(&self) {
-        if let Some(bytes) = self.take_ready() {
+        if let Some(work) = self.installing.lock().unwrap().take() {
+            let _ = work.join();
+            return;
+        }
+        if let Some((_, _, bytes)) = self.take_ready() {
             if let Err(e) = replace_bundle(&bytes, &self.config.bundle) {
                 eprintln!("Installing the update failed: {e}");
             }
@@ -202,8 +223,8 @@ impl keys_server::Updates for Updates {
         match &s.phase {
             Phase::None => json!({ "state": "none", "current": current }),
             Phase::Downloading { version } => json!({ "state": "downloading", "current": current, "version": version }),
-            Phase::Ready { version, notes, .. } => {
-                json!({ "state": "ready", "current": current, "version": version, "notes": notes, "dismissed": s.dismissed })
+            Phase::Ready { version, notes, problem, .. } => {
+                json!({ "state": "ready", "current": current, "version": version, "notes": notes, "dismissed": s.dismissed, "error": problem })
             }
             Phase::Installing { version } => json!({ "state": "installing", "current": current, "version": version }),
             Phase::Failed { message } => json!({ "state": "error", "current": current, "error": message }),
@@ -211,15 +232,17 @@ impl keys_server::Updates for Updates {
     }
 
     fn install(&self) -> Result<(), String> {
-        let bytes = self.take_ready().ok_or("there's no downloaded update")?;
+        let mut installing = self.installing.lock().unwrap();
+        let (version, notes, bytes) = self.take_ready().ok_or("There’s no downloaded update")?;
         let Some(me) = self.me.upgrade() else { return Ok(()) };
-        std::thread::spawn(move || match replace_bundle(&bytes, &me.config.bundle) {
+        *installing = Some(std::thread::spawn(move || match replace_bundle(&bytes, &me.config.bundle) {
             Ok(()) => (me.events)("restart"),
             Err(e) => {
                 eprintln!("Installing the update failed: {e}");
-                me.state.lock().unwrap().phase = Phase::Failed { message: e };
+                // Offered again, with the reason, so it can be retried.
+                me.state.lock().unwrap().phase = Phase::Ready { version, notes, bytes, problem: Some(format!("The update couldn’t be installed: {e}")) };
             }
-        });
+        }));
         Ok(())
     }
 

@@ -349,8 +349,10 @@ impl App {
         let app = self.clone();
         axum::Router::new()
             .fallback(move |req: Request<Body>| {
-                let app = app.clone();
-                async move { app.handle(req).await }
+                // On its own task: a browser that hangs up mid-request would otherwise drop the
+                // handler half-way, leaving "an unlock is already in progress" set for good.
+                let work = tokio::spawn(app.clone().handle(req));
+                async move { work.await.unwrap_or_else(|_| HttpError::internal().into_response()) }
             })
             .layer(axum::extract::DefaultBodyLimit::disable())
     }

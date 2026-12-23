@@ -334,10 +334,16 @@ struct Monogram: View {
 
 /// Monospace secret with muted symbols, so look-alikes are easier to tell apart.
 func secretText(_ value: String, base: RGBA, _ p: Palette) -> Text {
-    value.reduce(Text("")) { out, ch in
-        let digit = ch.isASCII && ch.isNumber, letter = ch.isLetter
-        return out + Text(verbatim: String(ch)).foregroundColor((digit ? p.text : letter ? base : p.text3).color)
+    // One attributed string: nested `Text + Text` overflows the stack on a long key or certificate.
+    var out = AttributedString(), run = "", tone: RGBA?
+    func flush() { if let tone { var a = AttributedString(run); a.foregroundColor = tone.color; out.append(a) }; run = "" }
+    for ch in value {
+        let next = ch.isASCII && ch.isNumber ? p.text : ch.isLetter ? base : p.text3
+        if next != tone { flush(); tone = next }
+        run.append(ch)
     }
+    flush()
+    return Text(out)
 }
 
 struct Badge: View {
@@ -549,7 +555,8 @@ struct AutoFocus: ViewModifier {
     func body(content: Content) -> some View {
         content.onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
             let c = FocusCenter.shared
-            if c.layers.last == layer, let a = c.ordered(layer).first(where: \.auto) { c.focus(a) }
+            // A field that took the focus as it appeared keeps it: the first one found may belong to the screen fading out.
+            if c.layers.last == layer, c.current?.auto != true, let a = c.ordered(layer).first(where: \.auto) { c.focus(a) }
         } }
     }
 }

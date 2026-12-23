@@ -172,7 +172,8 @@ struct EditorSession: Identifiable { var id: Int; var entry: Entry?; var type: E
             guard let next: SyncStatus = try? await Core.get("/sync"), !stopped else { return }
             let key = "\(next.revision)|\(next.devices.map { "\($0.name)\(($0.lastSeenAt / 60000).rounded())" })|\(next.conflicts)"
             if key != lastSync { lastSync = key; sync = next }
-            if let revision, revision != next.revision {
+            // A revision is "file#number": after moving the database it's another file with the same items.
+            if let revision, revision != next.revision, file(revision) == file(next.revision) {
                 await loadEntries()
                 await loadCategories()
                 detailVersion += 1
@@ -183,6 +184,7 @@ struct EditorSession: Identifiable { var id: Int; var entry: Entry?; var type: E
             revision = next.revision
         }
     }
+    private func file(_ revision: String) -> Substring { revision[..<(revision.lastIndex(of: "#") ?? revision.endIndex)] }
     func merged() async {
         if let s: SyncStatus = try? await Core.get("/sync") { sync = s }
         await loadEntries(); await loadCategories()

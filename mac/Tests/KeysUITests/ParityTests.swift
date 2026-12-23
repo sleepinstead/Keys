@@ -56,7 +56,8 @@ final class ParityTests: XCTestCase {
         let ts = try source("components/SettingsView.tsx")
         let block = try XCTUnwrap(ts.firstMatch(of: #/const searchTerms = \{([\s\S]*?)\n\};/#)).1
         let theirs = Dictionary(uniqueKeysWithValues: block.matches(of: #/(\w+): '([^']*)'/#).map { (String($0.1), String($0.2)) })
-        XCTAssertEqual(theirs.count, 12)
+        XCTAssertEqual(theirs.count, 11)
+        XCTAssert(SettingsSearch.sections(["updates"]).contains("updates"), "only the Mac app has this one")
         // Each word on its own must lead to its section.
         for (key, words) in theirs {
             for word in words.split(separator: " ") { XCTAssert(SettingsSearch.sections(SettingsSearch.terms(String(word))).contains(key), "\(word) → \(key)") }

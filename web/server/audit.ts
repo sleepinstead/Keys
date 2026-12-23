@@ -162,6 +162,8 @@ export const fetchRange: RangeFetcher = async (prefix) => {
   const res = await fetch(HIBP_RANGE + prefix, {
     headers: { 'Add-Padding': 'true', 'User-Agent': 'Keys-Password-Manager' },
     signal: AbortSignal.timeout(10_000),
+  }).catch(() => {
+    throw new Error('couldn’t reach the breach service. Check your internet connection');
   });
   if (!res.ok) throw new Error(`Breach service responded with ${res.status}`);
   return res.text();

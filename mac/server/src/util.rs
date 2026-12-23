@@ -34,7 +34,7 @@ pub fn locale_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 
 /// JavaScript's `trim()` (Unicode whitespace).
 pub fn js_trim(s: &str) -> &str {
-    s.trim()
+    s.trim_matches(|c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}'))
 }
 
 /// `new URL(url.includes('://') ? url : 'https://' + url).hostname.replace(/^www\./, '')`, or ''.

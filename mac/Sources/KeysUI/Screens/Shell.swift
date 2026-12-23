@@ -111,12 +111,12 @@ struct VaultShell: View {
         if mod, k.key == "," { if !dialog { vault.openSettings() }; return true }
         if vault.navOpen, k.key == "Escape" { vault.navOpen = false; return true }
         if dialog || mod || k.mods.contains(.option) || k.typing { return false }
-        switch k.key {
+        switch k.key.count == 1 ? k.key.lowercased() : k.key { // letters also work with Caps Lock on
         case "/":
             if !vault.page.isItems { vault.page = .items(.all) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focusControl("filter") }
         case "n": vault.openEditor(nil)
-        case "e" where vault.selected != nil: vault.editItem(vault.selected!)
+        case "e" where vault.page.isItems && vault.selected != nil: vault.editItem(vault.selected!)
         case "ArrowDown", "ArrowUp":
             let list = vault.visible, key = center.current?.key ?? ""
             guard vault.page.isItems, !list.isEmpty, center.current == nil || !(key.hasPrefix("row:") || (center.current?.group ?? 1) != 1) else { return false }
@@ -235,7 +235,7 @@ struct Sidebar: View {
             .padding(.horizontal, -4)
             foot
         }
-        .padding(EdgeInsets(top: Chrome.shared.full ? (narrow ? 0 : 20) : Chrome.strip - 2, leading: 10, bottom: narrow ? 0 : 10, trailing: 10))
+        .padding(EdgeInsets(top: Chrome.shared.full ? (narrow ? 0 : 20) : Chrome.strip - 2, leading: 10, bottom: 10, trailing: 10))
         .background(pal.subtle.color)
         .contextMenu(at: $menuAt, menuType?.many ?? menuCategory?.name ?? "Actions", items: menuItems)
         .accessibilityElement(children: .contain).accessibilityLabel("Main")
@@ -249,7 +249,7 @@ struct Sidebar: View {
         HStack(spacing: 0) {
             heading("Categories")
             Spacer(minLength: 0)
-            IconBtn("New category", Glyph("Plus", 14), size: 22, radius: 6, side: .right) { name = ""; color = nil; adding = true; focusControl("new-category") }
+            IconBtn("New category", Glyph("Plus", 14), size: 22, radius: 6, side: .right) { name = ""; color = nil; adding = true }
                 .padding(.top, 12).opacity(headHover ? 1 : 0).animation(Motion.quick, value: headHover)
         }
         .padding(.trailing, 4)

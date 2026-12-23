@@ -19,6 +19,7 @@ import SwiftUI
 
     func begin(_ w: NSWindow) {
         win = w
+        setvbuf(stdout, nil, _IOLBF, 0) // a run that gets stopped still shows what it printed
         let env = ProcessInfo.processInfo.environment
         if env["KEYS_AUDIT_REDUCED"] == "1" { Motion.forceReduced = true }
         let size = (env["KEYS_AUDIT_SIZE"] ?? "1180x780").split(separator: "x").compactMap { Double($0) }

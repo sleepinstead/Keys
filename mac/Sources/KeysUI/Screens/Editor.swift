@@ -192,7 +192,7 @@ struct EditorDialog: View {
                 var out = form
                 let origin = iconOrigin
                 if out.icon.isEmpty { out.icon = previewIcon }
-                if out.icon.isEmpty, !origin.isEmpty { out.icon = await draft.load(origin) }
+                if out.icon.isEmpty, !origin.isEmpty { out.icon = await draft.soon(origin) }
                 if drop {
                     if t == .note { out.username = ""; out.url = "" }
                     if t != .login, t != .apiKey { out.password = "" }
@@ -219,6 +219,15 @@ struct EditorDialog: View {
     func load(_ origin: String) async -> String {
         if current?.origin != origin { current = (origin, Task { (try? await SiteIcons.load(origin)) ?? "" }) }
         return await current!.task.value
+    }
+    /// For saving: a slow site doesn't hold it up. Logins get a late icon from the list's own lookup.
+    func soon(_ origin: String) async -> String {
+        await withCheckedContinuation { done in
+            var waiting = true
+            let answer = { (icon: String) in if waiting { waiting = false; done.resume(returning: icon) } }
+            Task { answer(await load(origin)) }
+            Task { try? await Task.sleep(for: .milliseconds(1500)); answer("") }
+        }
     }
 }
 

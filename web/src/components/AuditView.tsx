@@ -382,7 +382,7 @@ export function AuditView({ onOpen, onReport, onEntriesChanged }: { onOpen: (id:
       onReport(next);
       toast(next.totals.breached ? `${plural(next.totals.breached, 'password')} found in known breaches` : 'None of your passwords are in known breaches');
     } catch (e) {
-      setError(errorMessage(e));
+      toast(errorMessage(e), 'error'); // the button is far below the top of the page, where `error` shows
     } finally {
       setChecking(false);
     }
@@ -601,7 +601,7 @@ export function AuditView({ onOpen, onReport, onEntriesChanged }: { onOpen: (id:
             Uses Have I Been Pwned with k-anonymity: only the first 5 characters of each password’s SHA-1 hash are sent, so your passwords never leave
             this computer. {lastCheck ? `Last checked ${timeAgo(lastCheck)}.` : ''}
           </p>
-          {!settings.breachCheckEnabled && <p className="breach-note">This is the only feature that goes online. It stays off until you run it.</p>}
+          {!settings.breachCheckEnabled && <p className="breach-note">It needs the internet, so it stays off until you run it.</p>}
         </div>
         <Button variant="primary" size="sm" onClick={checkBreaches} loading={checking} disabled={totals.logins === 0}>
           {settings.breachCheckEnabled ? 'Check now' : 'Turn on and check'}

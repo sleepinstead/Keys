@@ -161,7 +161,7 @@ private struct UpdateCard: View {
             if shown {
                 VStack(alignment: .leading, spacing: 2) {
                     Heading("Keys \(s?.version ?? "")", 15, ls: -0.01)
-                    Txt(!updates.error.isEmpty ? updates.error : installing ? "Restarting…" : "Ready to install.", 13.5, 400, pal.text3)
+                    Txt(!updates.error.isEmpty ? updates.error : installing ? "Restarting…" : s?.error ?? "Ready to install.", 13.5, 400, pal.text3)
                     if !installing {
                         HStack(spacing: 8) {
                             button("Skip", "skip"); button("Later", "later"); button("Restart", "install", primary: true)

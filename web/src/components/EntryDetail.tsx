@@ -270,7 +270,7 @@ export function EntryDetail({
           </div>
         )}
 
-        {(entry.type !== 'note' || entry.customFields.length > 0) && (
+        {((entry.type !== 'note' && (entry.username || entry.password || entry.url || codes.length > 0)) || entry.customFields.length > 0) && (
           <div className="group">
             {entry.type !== 'note' && entry.username && <PlainRow label={labels.username} value={entry.username} what={labels.username.toLowerCase()} />}
             {(entry.type === 'login' || entry.type === 'apiKey') && entry.password && (
@@ -348,7 +348,7 @@ export function EntryDetail({
           </div>
 
           <aside className="detail-side" aria-label="Item details">
-            {(entry.type === 'login' || entry.type === 'apiKey' || href) && (
+            {(((entry.type === 'login' || entry.type === 'apiKey') && (entry.username || entry.password)) || href) && (
               <div className="side-card">
                 <h2 className="side-title">Quick actions</h2>
                 <div className="side-actions">

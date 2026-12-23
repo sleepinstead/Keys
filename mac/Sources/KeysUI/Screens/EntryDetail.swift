@@ -150,7 +150,7 @@ private struct DetailScroll: View {
             if let b = e.breach, b.count > 0 {
                 Notice(tone: .bad, icon: "TriangleAlert", bold: "This password appears in data breaches.", text: " It’s been seen \(b.count.formatted()) times in leaked password lists. Change it on the site, then update it here.").padding(.bottom, 16)
             }
-            if e.type != .note || !e.customFields.isEmpty {
+            if !e.customFields.isEmpty || e.type != .note && !(e.username.isEmpty && e.password.isEmpty && e.url.isEmpty && codes.isEmpty) {
                 Group_ {
                     if e.type != .note, !e.username.isEmpty { PlainRow(label: e.type.usernameLabel, value: e.username, what: e.type.usernameLabel.lowercased()) }
                     if hasSecret, !e.password.isEmpty {
@@ -216,7 +216,7 @@ private struct DetailScroll: View {
 
     @ViewBuilder private func side(_ e: Entry) -> some View {
         let href = safeHref(e.url)
-        if hasSecret || href != nil {
+        if hasSecret && !(e.username.isEmpty && e.password.isEmpty) || href != nil {
             SideCard("Quick actions") {
                 VStack(spacing: 6) {
                     if !e.username.isEmpty, e.type != .note {
@@ -282,6 +282,23 @@ struct Group_<Content: View>: View {
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .circular))
             .box(fill ?? pal.bg, border: pal.border, radius: 16)
             .padding(.bottom, gap)
+    }
+}
+
+/// A `Group_` for lists that can run to thousands of rows: only those in view are built.
+struct RowGroup<Item: Identifiable, Row: View>: View {
+    var items: [Item]
+    @ViewBuilder var row: (Item) -> Row
+    @Environment(\.pal) private var pal
+    var body: some View {
+        Group_ {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(items) { i in
+                    if i.id != items.first?.id { pal.border.color.frame(height: 1) }
+                    row(i)
+                }
+            }
+        }
     }
 }
 

@@ -37,8 +37,8 @@ struct Generator: View {
             Swap(opts.mode, alignment: .topLeading) { controls }
             if !compact {
                 Txt(opts.mode == "passphrase"
-                    ? "Words come from the EFF’s 7,776-word list, picked with the Web Crypto random generator on this device. Nothing is sent anywhere."
-                    : "Made on this device with the Web Crypto random generator. Nothing is sent anywhere.", 12.5, 400, pal.text4)
+                    ? "Words come from the EFF’s 7,776-word list, picked with macOS’s secure random generator on this device. Nothing is sent anywhere."
+                    : "Made on this device with macOS’s secure random generator. Nothing is sent anywhere.", 12.5, 400, pal.text4)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -48,10 +48,15 @@ struct Generator: View {
             // Options, never generated values, are saved with the vault settings.
             saving?.cancel()
             guard now != vault.settings.generator else { return }
-            saving = Task { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { try? await vault.updateSettings(["generator": now.json]) } }
+            saving = Task { try? await Task.sleep(for: .milliseconds(400)); if !Task.isCancelled { save(now) } }
         }
-        .onDisappear { saving?.cancel(); timer?.cancel() }
+        .onDisappear {
+            saving?.cancel(); timer?.cancel()
+            if ready, opts != vault.settings.generator { save(opts) } // changed just before closing
+        }
     }
+
+    private func save(_ o: GeneratorOptions) { Task { try? await vault.updateSettings(["generator": o.json]) } }
 
     private var display: some View {
         let size: CGFloat = (compact ? 16 : min(22, max(18, win.width * 0.024))) * (opts.mode == "pin" ? 1.25 : 1)

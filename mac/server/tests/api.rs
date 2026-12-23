@@ -150,6 +150,36 @@ async fn opens_and_edits_a_vault_the_web_app_created() {
     assert_eq!(list.as_array().unwrap().len(), 4);
 }
 
+/// A browser that hangs up while Keys checks its password used to leave Keys refusing every later
+/// unlock until it was restarted.
+#[tokio::test]
+async fn a_dropped_unlock_does_not_block_the_next() {
+    let (app, _) = web_vault_app();
+    let body = Some(json!({ "password": WEB_PASSWORD }));
+    let hung_up = tokio::time::timeout(std::time::Duration::from_millis(5), api(&app, "POST", "/unlock", body.clone(), None)).await;
+    assert!(hung_up.is_err(), "the check takes longer than that");
+    for _ in 0..200 {
+        let (status, v) = api(&app, "POST", "/unlock", body.clone(), None).await;
+        if status == 200 {
+            return;
+        }
+        assert_eq!(status, 429, "{v}");
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("Keys never unlocks again");
+}
+
+/// Editors on Windows put a byte-order mark in front of a file they save.
+#[tokio::test]
+async fn imports_a_backup_that_starts_with_a_byte_order_mark() {
+    let (app, _) = web_vault_app();
+    let token = unlock(&app, WEB_PASSWORD).await;
+    let (_, file) = api(&app, "POST", "/export", Some(json!({ "format": "json", "masterPassword": WEB_PASSWORD })), Some(&token)).await;
+    let content = format!("\u{feff}{}", file["content"].as_str().unwrap());
+    let (status, v) = api(&app, "POST", "/import", Some(json!({ "content": content })), Some(&token)).await;
+    assert_eq!(status, 200, "{v}");
+}
+
 #[tokio::test]
 async fn change_password_rekeys_the_web_vault() {
     let (app, _) = web_vault_app();

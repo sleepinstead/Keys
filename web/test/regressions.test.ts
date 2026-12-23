@@ -1,5 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { createApp } from '../server/app.ts';
 import { Store } from '../server/db.ts';
 import { fetchSiteIcon } from '../server/favicon.ts';
@@ -289,5 +292,25 @@ test('deleted items go to Recently deleted; permanent deletion needs the passwor
     ctx.sessions.dispose();
     server.close();
     ctx.store.close();
+  }
+});
+
+test('the page opens when Keys sits inside a hidden folder', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'keys-page-'));
+  const staticDir = path.join(root, '.apps', 'dist');
+  fs.mkdirSync(staticDir, { recursive: true });
+  fs.writeFileSync(path.join(staticDir, 'index.html'), '<title>Keys</title>');
+  const ctx = createApp({ dbFile: ':memory:', allowedOrigins: [], staticDir });
+  const server = ctx.app.listen(0, '127.0.0.1');
+  try {
+    await new Promise((ok) => server.once('listening', ok));
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/`);
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /Keys/);
+  } finally {
+    ctx.sessions.dispose();
+    server.close();
+    ctx.store.close();
+    fs.rmSync(root, { recursive: true });
   }
 });

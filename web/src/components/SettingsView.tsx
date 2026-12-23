@@ -15,7 +15,6 @@ import { cloudFolders, downloadFile, plural, timeAgo, TYPE_LABELS } from '../uti
 import { StorageDialog } from './StorageDialog.tsx';
 import { ColorMenu } from './ColorMenu.tsx';
 import { Select } from './Select.tsx';
-import { UpdatesRow, useUpdates } from '../updates.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
 import { Button, Dialog, Field, IconButton, Input, OtpInput, RadioGroup, RadioOption, Segmented, Spinner, StrengthMeter, Switch, ToggleButton, useStrength, FolderIcon } from './ui.tsx';
 
@@ -31,7 +30,6 @@ const searchTerms = {
   backup: 'backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password',
   categories: 'categories folders manage rename create delete add recolour organize',
   browser: 'browser extension connect pair code disconnect Chrome Edge Brave Chromium autofill',
-  updates: 'updates check for updates version install new release',
 };
 type SettingSection = keyof typeof searchTerms;
 export type SettingsTarget = Extract<SettingSection, 'backup' | 'sharing' | 'browser'>;
@@ -110,7 +108,6 @@ export function SettingsView({
   onStatusChanged: (status: VaultStatus) => void;
 }) {
   const { settings, updateSettings } = useSettings();
-  const updates = useUpdates();
   const save = (patch: Parameters<typeof updateSettings>[0]) => void updateSettings(patch).catch(() => {});
   const [vaultStatus, setVaultStatus] = useState<VaultStatus | null>(null);
   const [browsers, setBrowsers] = useState<BrowserPairing[] | null>(null);
@@ -327,11 +324,6 @@ export function SettingsView({
             {vaultStatus && <StorageSection storage={vaultStatus.storage} credential={vaultStatus.credential} onMoved={refreshStatus} />}
             {vaultStatus && !vaultStatus.storage.isDefault && <SharingSection sync={sync} onMerged={onMerged} />}
             <BackupSection credential={credential} onImported={onImported} />
-            {updates.status && (
-              <Section section="updates" title="Updates">
-                <div className="group"><UpdatesRow updates={updates} /></div>
-              </Section>
-            )}
             <CategoriesSection categories={categories} onChanged={onCategoriesChanged} />
           </VisibleSettings.Provider>
         )}
@@ -623,7 +615,7 @@ function CredentialField({
 }
 
 /** Two rows of OTP boxes: a new PIN and its confirmation, with a reveal toggle and a weak-PIN check. */
-function NewPinFields({ length, value, again, onValue, onAgain, idPrefix }: { length: number; value: string; again: string; onValue: (v: string) => void; onAgain: (v: string) => void; idPrefix: string }) {
+function NewPinFields({ length, value, again, onValue, onAgain, idPrefix, autoFocus }: { autoFocus?: boolean; length: number; value: string; again: string; onValue: (v: string) => void; onAgain: (v: string) => void; idPrefix: string }) {
   const [show, setShow] = useState(false);
   const complete = value.length === length;
   const weak = complete && isWeakPin(value);
@@ -641,6 +633,7 @@ function NewPinFields({ length, value, again, onValue, onAgain, idPrefix }: { le
         <OtpInput
           id={`${idPrefix}-new`}
           label={`New ${length}-digit PIN`}
+          autoFocus={autoFocus}
           length={length}
           value={value}
           masked={!show}
@@ -765,7 +758,7 @@ function PinSection({ pin, credential, onChanged }: { pin: PinStatus | null; cre
             />
             {/* Old boxes leave at once and the new ones fade in, so the dialog never doubles in height. */}
             <motion.div key={length} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.18 }}>
-              <NewPinFields idPrefix="quick-pin" length={n} value={value} again={again} onValue={setValue} onAgain={setAgain} />
+              <NewPinFields autoFocus idPrefix="quick-pin" length={n} value={value} again={again} onValue={setValue} onAgain={setAgain} />
             </motion.div>
             <CredentialField credential={credential} id="pin-master" label={`Your ${CREDENTIAL_NAMES[credential.type]}`} value={master} onChange={setMaster} />
             {error && (

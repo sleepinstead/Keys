@@ -136,7 +136,7 @@ struct QuickPinDialog: View {
         Dialog(has ? "Change unlock PIN" : "Unlock with a PIN", description: "It never encrypts anything on disk. After a restart or 5 wrong tries, your master password is needed again.", onEnter: submit, onClose: close) {
             VStack(spacing: 16) {
                 Segmented("PIN length", [(6, "6 digits"), (4, "4 digits")], value: length) { n in length = n; value = ""; again = ""; faded = false; withAnimation(Motion.ease(0.18)) { faded = true } }.frame(maxWidth: .infinity, alignment: .leading)
-                NewPinFields(id: "quick-pin", length: length, value: $value, again: $again, submit: submit).id(length).opacity(faded ? 1 : 0)
+                NewPinFields(id: "quick-pin", length: length, auto: true, value: $value, again: $again, submit: submit).id(length).opacity(faded ? 1 : 0)
                 CredentialField(credential: credential, label: "Your \(credential.name)", value: $master, tall: true, submit: submit)
                 if let error { FormError(error) }
             }
@@ -170,7 +170,7 @@ struct ConnectDialog: View {
         Dialog("Connect a browser", description: "Type the code the Keys extension shows. It changes each time, and works for 3 minutes.", width: 420, onEnter: submit, onClose: close) {
             VStack(alignment: .leading, spacing: 16) {
                 VStack(alignment: .leading, spacing: 8) {
-                    step(1, [.text("In the browser, open "), .code("chrome://extensions"), .text(", turn on Developer mode and choose "), .strong("Load unpacked"), .text(". Pick the "), .code("ext"), .text(" folder inside Keys.")])
+                    step(1, [.text("In the browser, open "), .code("chrome://extensions"), .text(", turn on Developer mode and choose "), .strong("Load unpacked"), .text(". Pick the unzipped Keys-extension folder, from Keys’ releases on GitHub.")])
                     step(2, [.text("Open the Keys extension and choose "), .strong("Connect to Keys"), .text(".")])
                     step(3, [.text("Type the code it shows here.")])
                 }
@@ -369,6 +369,7 @@ struct ImportDialog: View {
         size = Double((try? u.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0)
         locked = false
         error = nil
+        focusControl("import-go", visible: false)
     }
     private func submit() {
         struct Reply: Decodable { var imported: Int, skipped: Int, source: String, unsupported: Int? }

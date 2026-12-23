@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Check, Copy, RefreshCw } from 'lucide-react';
@@ -123,11 +123,20 @@ export function Generator({ compact, onUse, onCopied }: { compact?: boolean; onU
 
   // Options (never generated values) are saved with the vault settings in the database.
   const saved = JSON.stringify(settings.generator);
+  const unsaved = useRef<(() => void) | null>(null);
   useEffect(() => {
+    unsaved.current = null;
     if (JSON.stringify(opts) === saved) return;
-    const t = window.setTimeout(() => void updateSettings({ generator: opts }).catch(() => {}), 400);
+    const save = () => void updateSettings({ generator: opts }).catch(() => {});
+    unsaved.current = save;
+    const t = window.setTimeout(() => {
+      unsaved.current = null;
+      save();
+    }, 400);
     return () => window.clearTimeout(t);
   }, [opts, saved, updateSettings]);
+  // Options changed just before closing are kept too.
+  useEffect(() => () => unsaved.current?.(), []);
 
   useEffect(() => {
     if (!copied) return;

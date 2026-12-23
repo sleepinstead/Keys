@@ -150,6 +150,9 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
   );
 }
 
+/** For saving: a slow site doesn't hold it up. Logins get a late icon from the list's own lookup. */
+const soon = (icon: Promise<string>) => Promise.race([icon, new Promise<string>((done) => setTimeout(done, 1500, ''))]);
+
 function toInput(e: Entry): EntryInput {
   const { type, title, username, password, url, notes, codes, categoryId, favorite, icon, customFields } = e;
   return { type, title, username, password, url, notes, codes, categoryId, favorite, icon, customFields };
@@ -332,7 +335,7 @@ function EditorForm({
       const keep = (shown: boolean, v: string) => (shown || !drop ? v : '');
       const cleaned = {
         ...form,
-        icon: form.icon || previewIcon || (iconOrigin ? await loadDraftIcon(iconOrigin) : ''),
+        icon: form.icon || previewIcon || (iconOrigin ? await soon(loadDraftIcon(iconOrigin)) : ''),
         username: keep(t !== 'note', form.username),
         password: keep(t === 'login' || t === 'apiKey', form.password),
         url: keep(t !== 'note', form.url),

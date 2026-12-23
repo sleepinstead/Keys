@@ -69,21 +69,19 @@ struct TrashPage: View {
         if items.isEmpty {
             EmptyState(title: "Nothing in Recently deleted") { Note("When you delete an item it comes here first, so you can restore it if you change your mind.") }
         } else {
-            Group_ {
-                ForEach(items) { i in
-                    HStack(spacing: 12) {
-                        if !vault.settings.hideIcons[i.type] { Monogram(title: i.title, icon: i.icon) }
-                        VStack(alignment: .leading, spacing: 0) {
-                            Txt(i.title, 14, 550, lines: 1)
-                            Txt("\(i.username.isEmpty ? "" : "\(i.username), ")deleted \(timeAgo(i.deletedAt ?? 0))", 12.5, 400, pal.text3, lines: 1)
-                        }.frame(maxWidth: .infinity, alignment: .leading)
-                        Btn("Restore", .outline, .sm, disabled: busy, label: "Restore \(i.title)") { restore([i]) }
-                        IconBtn("Delete \(i.title) permanently", Glyph("Trash2"), danger: true, disabled: busy) { everything = false; purging = [i] }
-                    }
-                    .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 10))
-                    .background((menuAt != nil && target?.id == i.id ? pal.hover : .clear).color)
-                    .onRightClick { if !busy { target = i; menuAt = $0 } }
+            RowGroup(items: items) { i in
+                HStack(spacing: 12) {
+                    if !vault.settings.hideIcons[i.type] { Monogram(title: i.title, icon: i.icon) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Txt(i.title, 14, 550, lines: 1)
+                        Txt("\(i.username.isEmpty ? "" : "\(i.username), ")deleted \(timeAgo(i.deletedAt ?? 0))", 12.5, 400, pal.text3, lines: 1)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    Btn("Restore", .outline, .sm, disabled: busy, label: "Restore \(i.title)") { restore([i]) }
+                    IconBtn("Delete \(i.title) permanently", Glyph("Trash2"), danger: true, disabled: busy) { everything = false; purging = [i] }
                 }
+                .padding(EdgeInsets(top: 10, leading: 14, bottom: 10, trailing: 10))
+                .background((menuAt != nil && target?.id == i.id ? pal.hover : .clear).color)
+                .onRightClick { if !busy { target = i; menuAt = $0 } }
             }
         }
     }

@@ -335,7 +335,7 @@ pub enum ImportFile {
 }
 
 pub fn inspect_import(content: &str, has_password: bool) -> Result<ImportFile> {
-    let trimmed = content.trim();
+    let trimmed = crate::util::js_trim(content);
     if trimmed.is_empty() {
         return Err(HttpError::new(400, "File is empty"));
     }

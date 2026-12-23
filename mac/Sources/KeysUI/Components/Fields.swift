@@ -284,6 +284,8 @@ private struct RawArea: NSViewRepresentable {
     final class Area: NSTextView {
         var placeholder = NSAttributedString()
         var spec: RawArea?
+        // The click that brings Keys to the front also puts the cursor here, as in every other field.
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
         override func becomeFirstResponder() -> Bool {
             let ok = super.becomeFirstResponder()
             if ok { spec?.onFocus(true); if let b = spec?.box { MainActor.assumeIsolated { FocusCenter.shared.fieldFocused(b.view) } } }
@@ -297,10 +299,15 @@ private struct RawArea: NSViewRepresentable {
     }
     final class Coordinator: NSObject, NSTextViewDelegate {
         var spec: RawArea
+        var look: NSDictionary?
+        /// What the view holds, as a Swift string: AppKit's own is so slow to compare that long notes lag.
+        var shown = ""
         init(_ s: RawArea) { spec = s }
         func textDidChange(_ n: Notification) {
             guard let v = n.object as? Area else { return }
-            spec.text = v.string
+            shown = v.string
+            shown.makeContiguousUTF8()
+            spec.text = shown
             measure(v)
         }
         func measure(_ v: Area) {
@@ -337,7 +344,11 @@ private struct RawArea: NSViewRepresentable {
         let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: color, .paragraphStyle: p, .baselineOffset: (line.height - natural) / 2]
         v.typingAttributes = attrs
         v.defaultParagraphStyle = p
-        if v.string != text { v.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs)) } else { v.textStorage?.setAttributes(attrs, range: NSRange(location: 0, length: (text as NSString).length)) }
+        // Typed text already has the look; styling a long note again on every key makes typing lag.
+        let look = NSDictionary(dictionary: attrs), restyle = context.coordinator.look != look
+        context.coordinator.look = look
+        if context.coordinator.shown != text { context.coordinator.shown = text; v.textStorage?.setAttributedString(NSAttributedString(string: text, attributes: attrs)) }
+        else if restyle { v.textStorage?.setAttributes(attrs, range: NSRange(location: 0, length: (text as NSString).length)) }
         v.insertionPointColor = color
         v.selectedTextAttributes = [.backgroundColor: selection]
         var faded = attrs; faded[.foregroundColor] = faint

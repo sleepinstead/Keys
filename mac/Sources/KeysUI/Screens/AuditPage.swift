@@ -80,7 +80,7 @@ struct AuditPage: View {
                     vault.report(r)
                     app.toast(r.totals.breached > 0 ? "\(plural(r.totals.breached, "password")) found in known breaches" : "None of your passwords are in known breaches")
                 }
-            } catch { self.error = error.localizedDescription }
+            } catch { app.fail(error) } // the button is far below the top of the page, where `error` shows
             checking = false
         }
     }
@@ -185,7 +185,7 @@ struct AuditPage: View {
             } else if filter == "reused" {
                 let byID = Dictionary(r.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                 let groups = r.reusedGroups.map { $0.compactMap { byID[$0] } }.filter { $0.count > 1 }.sorted { $0.count > $1.count }
-                VStack(spacing: 14) {
+                LazyVStack(spacing: 14) {
                     ForEach(Array(groups.enumerated()), id: \.element[0].id) { i, g in
                         VStack(alignment: .leading, spacing: 8) {
                             HStack(spacing: 12) {
@@ -196,11 +196,11 @@ struct AuditPage: View {
                                 }
                             }
                             .padding(.horizontal, 2)
-                            Group_ { ForEach(g) { row($0, only: ["breached", "weak"]) } }
+                            RowGroup(items: g) { row($0, only: ["breached", "weak"]) }
                         }
                     }
                 }
-            } else { Group_ { ForEach(shown) { row($0) } }.id(filter) }
+            } else { RowGroup(items: shown) { row($0) }.id(filter) }
         }
     }
 
@@ -217,7 +217,7 @@ struct AuditPage: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Heading("Check against known breaches", 14.5)
                         Txt("Uses Have I Been Pwned with k-anonymity: only the first 5 characters of each password’s SHA-1 hash are sent, so your passwords never leave this computer. \(last.map { "Last checked \(timeAgo($0))." } ?? "")", 13, 400, pal.text3)
-                        if !on { Txt("This is the only feature that goes online. It stays off until you run it.", 13, 400, pal.text3) }
+                        if !on { Txt("It needs the internet, so it stays off until you run it.", 13, 400, pal.text3) }
                     }
                     .frame(maxWidth: 62 * ("0" as NSString).size(withAttributes: [.font: Type.ns(13)]).width, alignment: .leading)
                     Btn(on ? "Check now" : "Turn on and check", .primary, .sm, loading: checking, disabled: r.totals.logins == 0, action: checkBreaches)

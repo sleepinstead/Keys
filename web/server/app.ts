@@ -91,7 +91,8 @@ export function createApp(opts: AppOptions) {
     app.use(express.static(opts.staticDir, { index: false, maxAge: '1h' }));
     app.get(/.*/, (_req, res) => {
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(opts.staticDir!, 'index.html'));
+      // With `root`, a dot folder above Keys (like ~/.apps/keys) doesn't count as a hidden file.
+      res.sendFile('index.html', { root: path.resolve(opts.staticDir!) });
     });
   }
 

@@ -226,6 +226,8 @@ pub fn parse_range(body: &str) -> HashMap<String, i64> {
     out
 }
 
+const UNREACHABLE: &str = "couldn’t reach the breach service. Check your internet connection";
+
 /// k-anonymity lookup: only the first 5 hex characters of each SHA-1 leave the machine.
 pub async fn fetch_range(client: &reqwest::Client, prefix: &str) -> Result<String, String> {
     let res = client
@@ -235,11 +237,11 @@ pub async fn fetch_range(client: &reqwest::Client, prefix: &str) -> Result<Strin
         .timeout(std::time::Duration::from_secs(10))
         .send()
         .await
-        .map_err(|e| if e.is_timeout() { "The operation was aborted due to timeout".to_string() } else { "fetch failed".to_string() })?;
+        .map_err(|_| UNREACHABLE.to_string())?;
     if !res.status().is_success() {
         return Err(format!("Breach service responded with {}", res.status().as_u16()));
     }
-    res.text().await.map_err(|_| "fetch failed".to_string())
+    res.text().await.map_err(|_| UNREACHABLE.to_string())
 }
 
 /// Breach counts keyed by entry id. Lookups for the same prefix are shared; four at a time.

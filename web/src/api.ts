@@ -45,16 +45,6 @@ function writeToken(token: string | null) {
 }
 let memoryToken: string | null = null;
 
-/** The Mac app's updater. "ready": downloaded and verified, waiting to be installed. */
-export interface UpdateStatus {
-  state: 'none' | 'downloading' | 'ready' | 'installing' | 'error';
-  current?: string;
-  version?: string;
-  notes?: string | null;
-  dismissed?: boolean;
-  error?: string;
-}
-
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string | undefined;
@@ -103,10 +93,6 @@ const id = (v: string) => encodeURIComponent(v);
 
 export const api = {
   status: () => request<VaultStatus>('GET', '/status'),
-
-  // Updates (the Mac app only; the web server answers 404)
-  update: () => request<UpdateStatus>('GET', '/app/update'),
-  updateAction: (action: 'install' | 'later' | 'skip' | 'check') => request<UpdateStatus>('POST', `/app/update/${action}`),
 
   // Which database file Keys uses
   connectStorage: (path: string, current?: string) => request<VaultStatus>('POST', '/storage/connect', { path, current }),
