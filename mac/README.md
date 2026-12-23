@@ -1,92 +1,84 @@
 # Keys for Mac
 
-The Keys web interface (`../web/src`, unchanged) in a native Tauri window, with the vault server
-rewritten in Rust. It opens the same database as the web app
+The Keys app for macOS: a Swift interface (SwiftUI, with AppKit underneath) around a vault core in
+Rust. There is no web view. It opens the same database
 (`~/Library/Application Support/Keys/Keys.sqlite`, or the file `location.json` points to), and the
-Chrome extension in `../ext` connects to it exactly as it does to the Node server.
+Chrome extension in `../ext` connects to it as before.
 
-## How it fits together
-
-The app starts a Rust HTTP server on `127.0.0.1:5174` (the same port, routes, guards and JSON as
-`web/server`) and the window loads the UI from it. Keeping the HTTP API, rather than Tauri commands
-behind an adapter in `api.ts`, means `web/` and `ext/` need no changes and the browser extension
-keeps working. The UI is embedded in the binary from `../web/dist` at build time.
-
-- `server/`: the `keys-server` crate, a port of `web/server`: Argon2id KEK → random DEK, AES-256-GCM
-  per entry and category with AAD = row id (the `vaultx:*` labels are unchanged), SQLite storage,
-  `location.json`, settings, session and idle auto-lock, PIN quick unlock, automatic unlock, audit
-  (zxcvbn, Have I Been Pwned range API), import/export, sharing (presence markers, conflict copies),
-  website icons, and the browser-extension API (pairing, HMAC-signed requests). Also a headless
-  `keys-server` binary for testing.
-- `src-tauri/`: the `keys-mac` app: binds 127.0.0.1:5174, runs the server, opens the window.
-- `icons/appicon.png`: source of the app icon (`npm run icons` regenerates `src-tauri/icons`).
+`../web/src` is the reference for every pixel, timing and behaviour.
+[PARITY.md](PARITY.md) lists each part, how it was checked, and what differs.
 
 ## Commands (run in `mac/`)
 
-Needs Rust (stable), Node 24.7+ (to build the UI) and Xcode command-line tools.
+Needs Xcode 16 or later and Rust (stable).
 
 ```bash
-npm install
+scripts/build.sh --open
+```
+
+Builds the Rust core, the Swift app and `build/Keys.app`, signs it for this Mac, and opens it. The
+app and the web server in `../web` both use port 5174 for the extension, so run one at a time.
+
+To try it without touching your real vault:
+
+```bash
+HOME=$(mktemp -d) KEYS_PORT=5570 build/Keys.app/Contents/MacOS/Keys
+```
+
+Tests (the Swift ones link the core, so build it first):
+
+```bash
+cargo test
 ```
 
 ```bash
-npm run build
+cargo build --release -p keys-core && swift test
 ```
 
-Builds `../web/dist`, then `target/release/bundle/macos/Keys.app`.
+## How it fits together
+
+- `server/`: the `keys-server` crate, a port of `../web/server`: encryption, storage, import and export,
+  sharing and the browser-extension API. Also a headless `keys-server` binary for testing.
+- `core/`: a static library around `server/`. Swift calls it in process through a small C interface
+  (`Sources/CKeys`): the same routes and JSON as the HTTP API, without a socket. It also holds the
+  updater and the listener on `127.0.0.1:5174`, which serves only the extension API and a small
+  "Connect in Keys" page.
+- `Sources/KeysUI/Foundation`: colours, fonts, motion, focus, keyboard and layers.
+- `Sources/KeysUI/Components`: buttons, fields, menus, selects, dialogs, tooltips. Base UI is a React
+  library and can't run here, so its parts are the behaviour spec: each one the original imports has a
+  native version with the same states, focus handling, keys and ways to dismiss it.
+- `Sources/KeysUI/Screens`, `Model`, `App`: the screens, their state, and the window, menus and lifecycle.
+- `scripts/assets.mjs` (needs Node) regenerates `Resources/` (icons, icon set, logo, fonts) from `../web`.
+
+## Comparing with the original
+
+A debug build with `KEYS_AUDIT=1` can run a script of clicks, keys and screenshots in a window behind
+yours, with a private clipboard. `audit/refshot.swift` runs the same script against the original in a
+WKWebView. Release builds leave this out.
 
 ```bash
-npm test
+KEYS_AUDIT=1 swift build
 ```
-
-Runs the Rust tests, including opening and editing `server/tests/fixtures/web-vault.sqlite`, a vault
-made by the Node server (`server/tests/make-fixture.sh` rebuilds it).
-
-`KEYS_PORT` changes the port. The app and `npm start` in `web/` can't both run on the same port; the
-app says so if the port is taken. To try it without touching your real vault:
 
 ```bash
-HOME=$(mktemp -d) KEYS_PORT=5190 target/release/bundle/macos/Keys.app/Contents/MacOS/keys-mac
+HOME=$SCRATCH CFFIXED_USER_HOME=$SCRATCH KEYS_PORT=5571 KEYS_AUDIT_SCRIPT=script.txt KEYS_AUDIT_OUT=out .build/debug/Keys
 ```
+
+`audit/seed.mjs PORT` fills a scratch `keys-server` with the sample vault. A script looks like this:
+
+```
+type correct horse battery staple 42
+key enter
+until New
+click Generator
+shot generator
+```
+
+`KEYS_AUDIT_SIZE=1440x900`, `KEYS_AUDIT_THEME=dark` and `KEYS_AUDIT_REDUCED=1` (reduced motion) set
+the conditions. The commands are in `Sources/KeysUI/App/Audit.swift`.
 
 ## Updates
 
-About 4 seconds after Keys opens, it checks the update feed on GitHub (release `mac-latest`, asset
-`latest.json`). If there's a newer version it downloads it in the background and checks its
-signature against the public key in `src-tauri/tauri.conf.json`. Then a toast offers it:
-
-- **Install**: replaces the app and restarts (the vault locks, as on any restart).
-- **Not now**: hides the toast. The update installs by itself when you quit Keys, so the next
-  launch is the new version.
-- **Skip**: never offers that version again. Settings → Updates → Check for updates brings it back.
-
-It checks again every 6 hours while nothing is waiting. The browser version (`web/`) shows none of
-this: its server has no updater.
-
-### Publishing a version
-
-Like Crunch, releases are built and published from this Mac. The signing key is
-`~/.tauri/keys-updater.key` (its public half is in `src-tauri/tauri.conf.json`); never commit it.
-
-1. Set the new version in `src-tauri/tauri.conf.json` (and `Cargo.toml`), and write the notes in a file.
-2. Build, sign and publish:
-
-   ```bash
-   scripts/release.sh notes.md --publish
-   ```
-
-   This creates the GitHub release `mac-v<version>` (with a zip for first installs) and updates
-   `latest.json` in the release `mac-latest`, which every Keys app checks. Without `--publish` it only
-   stages the files in `release/v<version>/`.
-
-Local builds without the private key: `npm run build:local` (no update files; updates are off when
-`pubkey` is empty).
-
-The app isn't signed with an Apple Developer ID, so the first download from the browser needs
-right-click → Open. Updates installed by the app itself aren't affected.
-
-## Differences from the Node server
-
-- Password strength uses the Rust `zxcvbn` crate; scores and crack-time wording can differ slightly
-  from `@zxcvbn-ts`.
-- Mac only for now (file-permission and stat calls are Unix; the file dialog uses AppleScript).
+The app looks for `mac-native-latest` on GitHub and accepts only updates signed with the updater key
+(its public half is in `scripts/build.sh`; the private half is `~/.tauri/keys-updater.key`, never commit
+it). Nothing has been published there yet, so a check says it couldn't find an update.

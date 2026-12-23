@@ -1,0 +1,27 @@
+[package]
+name = "keys-core"
+description = "The Keys vault server (../server) behind a small C interface for the Swift app."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "keys_core"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+keys-server = { path = "../server" }
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+base64 = "0.22"
+flate2 = "1"
+http-body-util = "0.1"
+minisign-verify = "0.3"
+rand = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+tar = "0.4"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time"] }
+tower = { version = "0.5", features = ["util"] }
+zeroize = "1"

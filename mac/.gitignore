@@ -1,5 +1,5 @@
 target/
-node_modules/
-src-tauri/gen/
-try-update.sh
-release/
+.build/
+build/
+audit/out/
+audit/bin/
