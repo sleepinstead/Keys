@@ -1,0 +1,24 @@
+<!doctype html><meta charset=utf-8><canvas id=c></canvas><script>
+const VS=`#version 300 es
+void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);gl_Position=vec4(p*2.-1.,0,1);}`;
+window.setup=(scene,size)=>{
+ const c=document.getElementById('c');c.width=c.height=size;
+ const gl=c.getContext('webgl2',{preserveDrawingBuffer:true,antialias:false,alpha:true,premultipliedAlpha:false});
+ gl.getExtension('EXT_color_buffer_float');gl.getExtension('EXT_float_blend');
+ const prog=(fs)=>{const p=gl.createProgram();for(const[t,s]of[[gl.VERTEX_SHADER,VS],[gl.FRAGMENT_SHADER,fs]]){const sh=gl.createShader(t);gl.shaderSource(sh,s);gl.compileShader(sh);if(!gl.getShaderParameter(sh,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(sh));gl.attachShader(p,sh);}gl.linkProgram(p);if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(p));return p;};
+ const pt=prog(window.TRACE.replace('//SCENE',window.SCENES[scene]));
+ const show=prog(`#version 300 es
+ precision highp float;uniform sampler2D t;uniform float n,ex;out vec4 o;
+ vec3 neutral(vec3 c){float s=.8-.04,d=.15;float x=min(c.r,min(c.g,c.b));float of=x<.08?x-6.25*x*x:.04;c-=of;float p=max(c.r,max(c.g,c.b));if(p<s)return c;float dd=1.-s;float np=1.-dd*dd/(p+dd-s);c*=np/p;float g=1.-1./(d*(p-np)+1.);return mix(c,vec3(np),g);}
+ void main(){vec4 q=texelFetch(t,ivec2(gl_FragCoord.xy),0);vec3 c=q.rgb/max(q.a,1.)*ex;c=neutral(c);o=vec4(mix(c*12.92,1.055*pow(max(c,0.),vec3(1./2.4))-.055,step(.0031308,c)),q.a/n);}`);
+ const tex=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,tex);gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA32F,size,size);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST);gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+ const fb=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT);
+ gl.bindVertexArray(gl.createVertexArray());
+ let n=0;const u=(p,k)=>gl.getUniformLocation(p,k);
+ window.step=(k)=>{gl.bindFramebuffer(gl.FRAMEBUFFER,fb);gl.viewport(0,0,size,size);gl.useProgram(pt);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE);gl.enable(gl.SCISSOR_TEST);gl.uniform1f(u(pt,'R'),size);
+  for(let i=0;i<k;i++){n++;gl.uniform1ui(u(pt,'F'),n);const T=2,q=size/T;for(let a=0;a<T*T;a++){gl.scissor((a%T)*q,(a/T|0)*q,q,q);gl.drawArrays(gl.TRIANGLES,0,3);}}
+  gl.disable(gl.SCISSOR_TEST);gl.disable(gl.BLEND);const px=new Float32Array(4);gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,px);return n;};
+ window.show=(ex)=>{gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,size,size);gl.useProgram(show);gl.uniform1f(u(show,'n'),n);gl.uniform1f(u(show,'ex'),ex);gl.drawArrays(gl.TRIANGLES,0,3);return c.toDataURL('image/png');};
+ const d=gl.getExtension('WEBGL_debug_renderer_info');return d?gl.getParameter(d.UNMASKED_RENDERER_WEBGL):'?';
+};
+</script>
