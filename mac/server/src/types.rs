@@ -4,6 +4,9 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
+/// The types every version knows. The others are saved as a note with a `kind` (vault.rs, seal_entry):
+/// apps up to 0.0.2 can't show a list with a type they don't know in it.
+pub const FIRST_TYPES: [&str; 4] = ["login", "note", "apiKey", "recovery"];
 pub const ENTRY_TYPES: [&str; 6] = ["login", "note", "apiKey", "recovery", "card", "identity"];
 
 pub const CATEGORY_COLORS: [&str; 14] =
@@ -64,6 +67,9 @@ pub struct Attachment {
     pub size: i64,
     #[serde(deserialize_with = "lenient_i64", default)]
     pub created_at: i64,
+    /// Its own key (base64), so it stays readable when an older Keys, which doesn't know about files, changes the vault key.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub key: String,
 }
 
 pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
@@ -246,7 +252,7 @@ pub struct Entry {
 }
 
 impl Entry {
-    /// As the app gets it: a passkey's private key stays here.
+    /// As the app gets it: a passkey's private key and a file's key stay here.
     pub fn public(&self) -> Value {
         let mut v = serde_json::json!(self);
         for p in v["passkeys"].as_array_mut().into_iter().flatten() {
@@ -254,6 +260,9 @@ impl Entry {
                 o.shift_remove("privateKey");
                 o.shift_remove("userHandle");
             }
+        }
+        for a in v["attachments"].as_array_mut().into_iter().flatten().filter_map(Value::as_object_mut) {
+            a.shift_remove("key");
         }
         v
     }

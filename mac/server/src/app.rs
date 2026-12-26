@@ -219,8 +219,8 @@ impl Core {
     }
 
     fn opened(&mut self, token: Option<&str>, key: Key) -> Result<Value> {
+        self.tidy_on_unlock(&key)?;
         let session = self.open_session(key);
-        self.back_up(false);
         let mut out = self.status(token)?;
         out["sessionToken"] = json!(session);
         out["unlocked"] = json!(true);
@@ -230,6 +230,18 @@ impl Core {
     }
 
     // ------------------------------------------------------- automatic backups
+
+    /// The automatic backup, and bringing an unreleased build's database up to date.
+    fn tidy_on_unlock(&mut self, key: &Key) -> Result<()> {
+        let unsettled = self.store()?.unsettled()?;
+        self.back_up(unsettled);
+        if unsettled {
+            if let Err(e) = vault::settle_format(self.store()?, key) {
+                eprintln!("Couldn’t update the database: {}", e.message);
+            }
+        }
+        Ok(())
+    }
 
     fn back_up(&mut self, force: bool) -> bool {
         self.storage.store().is_ok_and(|s| backups::back_up(s, force, &backups::dir()))
@@ -2087,8 +2099,8 @@ impl App {
                 }
                 self.rearm_pin(&key).await?;
                 self.with(|c| {
+                    c.tidy_on_unlock(&key)?;
                     c.open_session(key);
-                    c.back_up(false);
                     Ok(json!({ "unlocked": true }))
                 })
             }

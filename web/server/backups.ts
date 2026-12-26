@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { configDir, inspectDatabase, Store } from './db.ts';
 import { HttpError } from './validate.ts';
 import type { AutoBackup } from '../shared/types.ts';
+import type { Vault } from './vault.ts';
 
 /**
  * Automatic backups: whole copies of the database file, still encrypted with the vault's own
@@ -111,5 +112,17 @@ export function restoreFile(target: string, name: unknown, dir = backupsDir()): 
     fs.chmodSync(target, 0o600);
   } catch {
     throw new HttpError(500, 'Keys couldn’t write the database there. Check the folder and free space');
+  }
+}
+
+/** On every unlock: the automatic backup, and bringing an unreleased build's database up to date. */
+export function tidyOnUnlock(vault: Vault, key: Buffer): void {
+  const { unsettled } = vault.store;
+  backUp(vault.store, unsettled);
+  if (!unsettled) return;
+  try {
+    vault.settleFormat(key);
+  } catch (err) {
+    console.warn('Couldn’t update the database:', err instanceof Error ? err.message : 'unknown');
   }
 }

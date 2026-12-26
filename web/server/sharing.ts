@@ -291,6 +291,7 @@ export function mergeConflict(store: Store, file: string, key: Buffer): { merged
         store.rememberPurged(deletions);
         merged += deletions.length;
       }
+      new Vault(store).sealFiles(key);
     });
   } finally {
     db.close();

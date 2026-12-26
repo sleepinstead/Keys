@@ -2,7 +2,7 @@
 //! `categories`, `PRAGMA user_version` for migrations and `application_id` 'KEYS'.
 //! Only ciphertext, ids, timestamps and non-secret settings reach this layer.
 
-use crate::error::{HttpError, Result};
+use crate::error::Result;
 use crate::util::now_ms;
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::collections::HashSet;
@@ -13,7 +13,9 @@ use std::time::Duration;
 pub const APP_ID: i64 = 0x4b455953;
 pub const MEMORY: &str = ":memory:";
 
-const MIGRATIONS: [&str; 4] = [
+/// Finished: apps up to 0.0.2 refuse a file with a higher `user_version`, so it stays at 3 for good.
+/// Anything newer goes in `ADDITIONS`, which older apps don't notice.
+const MIGRATIONS: [&str; 3] = [
     "CREATE TABLE meta (
        key   TEXT PRIMARY KEY,
        value TEXT NOT NULL
@@ -32,15 +34,28 @@ const MIGRATIONS: [&str; 4] = [
      );",
     "ALTER TABLE entries ADD COLUMN deleted_at INTEGER;",
     "ALTER TABLE entries ADD COLUMN revision INTEGER;",
-    // Attached files, encrypted like items, apart from them so lists and audits don't read them.
-    "CREATE TABLE files (
+];
+
+/// Added to every database this version opens. Attached files are encrypted, and apart from items so lists
+/// and audits don't read them. The triggers also work inside older apps, which don't know about files
+/// (deleted with their item) or the emergency kit (it can't outlive the key it opens).
+const ADDITIONS: &str = "CREATE TABLE IF NOT EXISTS files (
        id         TEXT PRIMARY KEY,
        entry_id   TEXT NOT NULL,
        blob       BLOB NOT NULL,
        created_at INTEGER NOT NULL
      );
-     CREATE INDEX files_entry ON files (entry_id);",
-];
+     CREATE INDEX IF NOT EXISTS files_entry ON files (entry_id);
+     CREATE TRIGGER IF NOT EXISTS files_follow_entry AFTER DELETE ON entries BEGIN
+       DELETE FROM files WHERE entry_id = OLD.id;
+     END;
+     CREATE TRIGGER IF NOT EXISTS recovery_follows_key AFTER UPDATE OF value ON meta
+     WHEN NEW.key = 'wrapped_key' AND NEW.value <> OLD.value BEGIN
+       DELETE FROM meta WHERE key = 'recovery';
+     END;";
+
+/// What unreleased builds wrote, before the version number was settled. vault::settle_format brings it back to 3.
+const UNSETTLED: i64 = 4;
 
 /// Per-user config folder: `~/Library/Application Support/Keys` on a Mac (same as the Node server).
 pub fn config_dir() -> PathBuf {
@@ -166,15 +181,11 @@ pub fn inspect_database(file: &Path) -> std::result::Result<bool, String> {
         let rows = st.query_map([], |r| r.get(0)).map_err(|_| damaged())?;
         rows.filter_map(|r| r.ok()).collect()
     };
-    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0)).map_err(|_| damaged())?;
     if tables.is_empty() {
         return Ok(true);
     }
     if !["meta", "entries", "categories"].iter().all(|t| tables.iter().any(|n| n == t)) {
         return Err("That SQLite file isn’t a Keys database".into());
-    }
-    if version > MIGRATIONS.len() as i64 {
-        return Err("That database was made by a newer version of Keys".into());
     }
     let check: String = db.query_row("PRAGMA quick_check", [], |r| r.get(0)).map_err(|_| damaged())?;
     if check != "ok" {
@@ -199,10 +210,6 @@ pub struct Store {
     /// Set when the file was re-read; Storage drains it to notify listeners.
     pub reloaded: bool,
     seen: Option<Seen>,
-}
-
-fn new_db_error(msg: &str) -> HttpError {
-    HttpError::new(400, msg)
 }
 
 impl Store {
@@ -248,9 +255,6 @@ impl Store {
 
     fn migrate(conn: &Connection) -> Result<()> {
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if version > MIGRATIONS.len() as i64 {
-            return Err(new_db_error("That database was made by a newer version of Keys"));
-        }
         for v in version as usize..MIGRATIONS.len() {
             conn.execute_batch("BEGIN IMMEDIATE")?;
             let step = conn.execute_batch(MIGRATIONS[v]).and_then(|_| conn.execute_batch(&format!("PRAGMA user_version = {}", v + 1)));
@@ -264,7 +268,16 @@ impl Store {
                 }
             }
         }
+        conn.execute_batch(ADDITIONS)?;
         Ok(())
+    }
+
+    pub fn unsettled(&self) -> Result<bool> {
+        Ok(self.conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? == UNSETTLED)
+    }
+
+    pub fn settle(&self) -> Result<()> {
+        Ok(self.conn.execute_batch(&format!("PRAGMA user_version = {}", MIGRATIONS.len()))?)
     }
 
     pub fn conn(&self) -> &Connection {
@@ -462,10 +475,9 @@ impl Store {
         Ok(self.conn.query_row("SELECT id, entry_id, blob, created_at FROM files WHERE id = ?", [id], file_of).optional()?)
     }
 
-    /// One item's files, or every file.
-    pub fn file_ids(&mut self, entry_id: Option<&str>) -> Result<Vec<String>> {
+    pub fn file_ids(&mut self, entry_id: &str) -> Result<Vec<String>> {
         self.refresh();
-        let mut st = self.conn.prepare("SELECT id FROM files WHERE ?1 IS NULL OR entry_id = ?1")?;
+        let mut st = self.conn.prepare("SELECT id FROM files WHERE entry_id = ?")?;
         let ids = st.query_map([entry_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(ids)
     }
@@ -493,7 +505,8 @@ impl Store {
             ] {
                 s.conn.execute_batch(&format!("DELETE FROM main.{table}; INSERT INTO main.{table} ({columns}) SELECT {columns} FROM other.{table};"))?;
             }
-            Ok(())
+            let version: i64 = s.conn.query_row("PRAGMA other.user_version", [], |r| r.get(0))?;
+            Ok(s.conn.execute_batch(&format!("PRAGMA main.user_version = {version}"))?)
         });
         let _ = self.conn.execute_batch("DETACH DATABASE other");
         result

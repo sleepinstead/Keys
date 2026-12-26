@@ -15,7 +15,7 @@ import type { QuickUnlock } from './pin.ts';
 import { checkStrength } from './strength.ts';
 import { cleanFileName, HttpError, requireString, sanitizeCategoryName, sanitizeEntryInput } from './validate.ts';
 import { MIN_MASTER_LENGTH, publicEntry } from './vault.ts';
-import { backUp, forgetBackups, listBackups, restoreFile, restoreInto } from './backups.ts';
+import { backUp, forgetBackups, listBackups, restoreFile, restoreInto, tidyOnUnlock } from './backups.ts';
 import { AutoUnlock } from './autoUnlock.ts';
 import type { Vault } from './vault.ts';
 import { CATEGORY_COLORS, ENTRY_TYPES, MASTER_PIN_LENGTHS } from '../shared/types.ts';
@@ -58,8 +58,8 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     return typeof token === 'string' ? token : undefined;
   };
   const opened = (req: Request, res: Response, key: Buffer) => {
+    tidyOnUnlock(vault, key);
     const sessionToken = sessions.open(key);
-    backUp(vault.store);
     res.json({ ...status(req), sessionToken, unlocked: true, expiresAt: sessions.expiresAt(), settings: vault.getSettings() });
   };
 

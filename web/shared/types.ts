@@ -4,6 +4,11 @@ import type { GeneratorOptions } from './generator.ts';
 
 export type EntryType = 'login' | 'note' | 'apiKey' | 'recovery' | 'card' | 'identity';
 
+/**
+ * The types every version knows. The others are saved as a note with a `kind` (vault.ts, sealEntry):
+ * apps up to 0.0.2 can't show a list with a type they don't know in it.
+ */
+export const FIRST_TYPES: readonly EntryType[] = ['login', 'note', 'apiKey', 'recovery'];
 export const ENTRY_TYPES: readonly EntryType[] = ['login', 'note', 'apiKey', 'recovery', 'card', 'identity'];
 
 /** A file kept with an item. Its contents are a separate encrypted row. */

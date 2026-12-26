@@ -57,6 +57,8 @@ pnpm-debug.log*
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+# Made by hand for the tests: no real data in it.
+!web/test/fixtures/unsettled.sqlite
 *.db
 *.db-journal
 *.merged

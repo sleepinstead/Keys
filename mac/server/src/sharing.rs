@@ -230,7 +230,7 @@ pub fn find_conflicts(store: &Store) -> Vec<Value> {
 fn copy_files(s: &mut Store, other: &Connection, key: &[u8], entry_id: &str) -> Result<()> {
     let Some(row) = s.get(Table::Entries, entry_id)? else { return Ok(()) };
     let wanted: HashSet<String> = crate::vault::read_entry(key, &row)?.data.attachments.into_iter().map(|a| a.id).collect();
-    let have: HashSet<String> = s.file_ids(Some(entry_id))?.into_iter().collect();
+    let have: HashSet<String> = s.file_ids(entry_id)?.into_iter().collect();
     for id in have.difference(&wanted) {
         s.delete_file(id)?;
     }
@@ -296,7 +296,7 @@ pub fn merge_conflict(store: &mut Store, file: &str, key: &[u8]) -> Result<Value
             let mut folders: HashSet<String> = HashSet::new();
             for id in &deletions {
                 s.delete(Table::Entries, id)?;
-                for file in s.file_ids(Some(id))? {
+                for file in s.file_ids(id)? {
                     s.delete_file(&file)?;
                 }
                 if s.delete(Table::Categories, id)? {
@@ -313,6 +313,7 @@ pub fn merge_conflict(store: &mut Store, file: &str, key: &[u8]) -> Result<Value
             s.remember_purged(&deletions)?;
             merged += deletions.len();
         }
+        crate::vault::seal_files(s, key)?;
         Ok(())
     });
     drop(db);

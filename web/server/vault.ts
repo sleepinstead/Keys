@@ -14,16 +14,23 @@ import {
   randomId,
 } from './crypto.ts';
 import { HttpError, sanitizeSettings } from './validate.ts';
-import { DEFAULT_SETTINGS, isShortCredential } from '../shared/types.ts';
+import { DEFAULT_SETTINGS, ENTRY_TYPES, FIRST_TYPES, isShortCredential } from '../shared/types.ts';
 import { MAX_FILE_BYTES, MAX_FILES } from '../shared/types.ts';
 import { detailSubtitle } from '../shared/details.ts';
-import type { Category, CategoryColor, Credential, Entry as PublicEntry, EntryData as PublicData, EntryInput, EntrySummary, Passkey, Settings, TrashedEntry } from '../shared/types.ts';
+import type { Category, CategoryColor, Credential, Attachment, Entry as PublicEntry, EntryData as PublicData, EntryInput, EntrySummary, EntryType, Passkey, Settings, TrashedEntry } from '../shared/types.ts';
 
-/** On disk a passkey includes its private key; `publicEntry` leaves it out for the app. */
-export type EntryData = Omit<PublicData, 'passkeys'> & { passkeys: Passkey[] };
-export type Entry = Omit<PublicEntry, 'passkeys'> & { passkeys: Passkey[] };
+/**
+ * A file has its own key (base64), so it stays readable when an older Keys, which doesn't know about
+ * files, changes the vault key. Without one it's from an unreleased build and uses the vault key.
+ */
+type StoredFile = Attachment & { key?: string };
+/** On disk a passkey includes its private key and a file its key; `publicEntry` leaves them out for the app. */
+type Stored = { passkeys: Passkey[]; attachments: StoredFile[] };
+export type EntryData = Omit<PublicData, keyof Stored> & Stored;
+export type Entry = Omit<PublicEntry, keyof Stored> & Stored;
 export const publicEntry = (e: Entry): PublicEntry => ({
   ...e,
+  attachments: e.attachments.map(({ key: _key, ...a }) => a),
   passkeys: e.passkeys.map(({ credentialId, rpId, userName, userDisplayName, createdAt }) => ({ credentialId, rpId, userName, userDisplayName, createdAt })),
 });
 
@@ -268,6 +275,7 @@ export class Vault {
         this.assertSameVault(store, previousWrapped);
         store.transaction(() => {
           this.assertSameVault(store, previousWrapped);
+          this.sealFiles(oldDek);
           // Re-read inside the transaction: nothing written meanwhile is left under the old key.
           for (const table of ['entries', 'categories'] as const) {
             const aad = table === 'entries' ? entryAad : categoryAad;
@@ -285,18 +293,6 @@ export class Vault {
                 plain.fill(0);
               }
             }
-          }
-          for (const id of store.fileIds()) {
-            const row = store.getFile(id)!;
-            let plain: Buffer;
-            try {
-              plain = decrypt(oldDek, row.blob, fileAad(id));
-            } catch (err) {
-              if (!(err instanceof DecryptionError)) throw err;
-              continue;
-            }
-            store.putFile({ ...row, blob: encrypt(dek, plain, fileAad(id)) });
-            plain.fill(0);
           }
           store.deleteMeta('recovery'); // the kit opened the old key only: a new one has to be made
           const pin = credential.type === 'password' ? this.readPin(oldDek) : null;
@@ -404,10 +400,19 @@ export class Vault {
   // ------------------------------------------------------------- entries
 
   private readEntry(key: Buffer, row: Row): Entry {
-    const data = decryptJson<EntryData>(key, row.blob, entryAad(row.id));
+    const data = decryptJson<EntryData & { kind?: string }>(key, row.blob, entryAad(row.id));
+    // A type newer than this version stays a note, and keeps its `kind`.
+    if (ENTRY_TYPES.includes(data.kind as EntryType)) {
+      if (data.type === 'note') data.type = data.kind as EntryType;
+      delete data.kind;
+    }
     // Fields older versions didn't have yet.
     const older = { icon: data.icon ?? '', totp: data.totp ?? '', urls: data.urls ?? [], details: data.details ?? {}, attachments: data.attachments ?? [], passkeys: data.passkeys ?? [] };
     return { ...data, ...older, id: row.id, createdAt: row.created_at, updatedAt: row.updated_at, revision: entryRevision(row) };
+  }
+
+  private sealEntry(key: Buffer, id: string, data: EntryData): Buffer {
+    return encryptJson(key, FIRST_TYPES.includes(data.type) ? data : { ...data, type: 'note', kind: data.type }, entryAad(id));
   }
 
   /** Live items only: anything in Recently deleted is left out everywhere except the bin itself. */
@@ -489,14 +494,14 @@ export class Vault {
       categoryId: this.checkCategory(input.categoryId),
       passwordUpdatedAt: extras.passwordUpdatedAt ?? now,
       history: (extras.history ?? []).slice(0, HISTORY_LIMIT),
-      attachments: (extras.files ?? []).map((f) => this.storeFile(key, id, f.name, f.data)),
+      attachments: (extras.files ?? []).map((f) => this.storeFile(id, f.name, f.data)),
       passkeys: extras.passkeys ?? [],
       breach: null,
     };
     const createdAt = extras.createdAt ?? now;
     this.store.insert('entries', {
       id,
-      blob: encryptJson(key, data, entryAad(id)),
+      blob: this.sealEntry(key, id, data),
       created_at: createdAt,
       updated_at: now,
     });
@@ -511,24 +516,21 @@ export class Vault {
       passwordChanged && existing.password
         ? [{ password: existing.password, changedAt: now }, ...existing.history].slice(0, HISTORY_LIMIT)
         : existing.history;
+    const { id: _id, createdAt: _cr, updatedAt: _up, revision: _rv, ...before } = existing;
     const data: EntryData = {
+      ...before, // with anything a newer Keys added
       ...NEW_FIELDS,
       ...input,
       categoryId: this.checkCategory(input.categoryId),
       passwordUpdatedAt: passwordChanged ? now : existing.passwordUpdatedAt,
       history,
-      attachments: existing.attachments,
-      passkeys: existing.passkeys,
       breach: passwordChanged ? null : existing.breach,
-      // Kept: its key says whether it still applies, so a stale one is simply re-rated.
-      ...(existing.strength ? { strength: existing.strength } : {}),
     };
     // Starring or filing an item isn't editing it: "Last edited" and the Recent order stay put.
     const strip = ({ favorite: _f, categoryId: _c, ...rest }: EntryData) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
-    const { id: _id, createdAt: _cr, updatedAt: _up, revision: _rv, ...before } = existing;
     const updatedAt = strip(before) === strip(data) ? existing.updatedAt : now;
     const revision = Math.max(now, existing.revision + 1);
-    this.store.update('entries', id, encryptJson(key, data, entryAad(id)), updatedAt, revision);
+    this.store.update('entries', id, this.sealEntry(key, id, data), updatedAt, revision);
     return { ...data, id, createdAt: existing.createdAt, updatedAt, revision };
   }
 
@@ -538,16 +540,54 @@ export class Vault {
     if (!row) return;
     const { id: _id, createdAt: _c, updatedAt: _u, revision, ...data } = this.readEntry(key, row);
     if (onlyIf && !onlyIf(data)) return;
-    this.store.update('entries', id, encryptJson(key, { ...data, ...patch }, entryAad(id)), row.updated_at, userChange ? Math.max(Date.now(), revision + 1) : undefined);
+    this.store.update('entries', id, this.sealEntry(key, id, { ...data, ...patch }), row.updated_at, userChange ? Math.max(Date.now(), revision + 1) : undefined);
   }
 
   // ------------------------------------------------------ attached files
 
-  private storeFile(key: Buffer, entryId: string, name: string, data: Buffer) {
+  private storeFile(entryId: string, name: string, data: Buffer) {
     const id = randomId();
     const createdAt = Date.now();
-    this.store.putFile({ id, entry_id: entryId, blob: encrypt(key, data, fileAad(id)), created_at: createdAt });
-    return { id, name, size: data.length, createdAt };
+    const own = crypto.randomBytes(KEY_BYTES);
+    this.store.putFile({ id, entry_id: entryId, blob: encrypt(own, data, fileAad(id)), created_at: createdAt });
+    return { id, name, size: data.length, createdAt, key: own.toString('base64') };
+  }
+
+  /** Unreleased builds encrypted files with the vault key: gives those their own (see StoredFile). */
+  sealFiles(key: Buffer): void {
+    for (const row of this.store.all('entries')) {
+      const [entry] = this.readable(key, [row]);
+      if (!entry) continue;
+      let changed = false;
+      const attachments = entry.attachments.map((a) => {
+        const file = a.key ? null : this.store.getFile(a.id);
+        if (!file) return a;
+        let plain: Buffer;
+        try {
+          plain = decrypt(key, file.blob, fileAad(a.id));
+        } catch (err) {
+          if (!(err instanceof DecryptionError)) throw err;
+          return a;
+        }
+        const own = crypto.randomBytes(KEY_BYTES);
+        this.store.putFile({ ...file, blob: encrypt(own, plain, fileAad(a.id)) });
+        plain.fill(0);
+        changed = true;
+        return { ...a, key: own.toString('base64') };
+      });
+      if (changed) this.patchEntryData(key, row.id, { attachments });
+    }
+  }
+
+  /** Rewrites what an unreleased build saved so that every version of Keys can open it. */
+  settleFormat(key: Buffer): void {
+    this.store.transaction(() => {
+      this.sealFiles(key);
+      for (const entry of this.readable(key, this.store.all('entries'))) {
+        if (!FIRST_TYPES.includes(entry.type)) this.patchEntryData(key, entry.id, {});
+      }
+      this.store.settle();
+    });
   }
 
   addFile(key: Buffer, id: string, name: string, data: Buffer): Entry {
@@ -555,7 +595,7 @@ export class Vault {
     this.store.transaction(() => {
       const { attachments } = this.getEntry(key, id);
       if (attachments.length >= MAX_FILES) throw new HttpError(400, `An item can have up to ${MAX_FILES} files`);
-      this.patchEntryData(key, id, { attachments: [...attachments, this.storeFile(key, id, name, data)] }, undefined, true);
+      this.patchEntryData(key, id, { attachments: [...attachments, this.storeFile(id, name, data)] }, undefined, true);
     });
     return this.getEntry(key, id);
   }
@@ -564,7 +604,7 @@ export class Vault {
     const meta = this.getEntry(key, id).attachments.find((a) => a.id === fileId);
     const row = meta && this.store.getFile(fileId);
     if (!meta || !row) throw new HttpError(404, 'That file isn’t here any more');
-    return { name: meta.name, data: decrypt(key, row.blob, fileAad(fileId)) };
+    return { name: meta.name, data: decrypt(meta.key ? Buffer.from(meta.key, 'base64') : key, row.blob, fileAad(fileId)) };
   }
 
   removeFile(key: Buffer, id: string, fileId: string): Entry {

@@ -567,3 +567,64 @@ fn passkeys_verify_and_stay_on_their_site() {
     let message = [dec(&signed["authenticatorData"]), Sha256::digest(dec(&signed["clientDataJSON"])).to_vec()].concat();
     public.verify(&message, &Signature::from_der(&dec(&signed["signature"])).unwrap()).unwrap();
 }
+
+// ===================================================================== versions (web/test/versions.test.ts)
+
+/// A database an unreleased build wrote (version 4) opens, and comes out as one that 0.0.2 opens too.
+#[tokio::test]
+async fn every_version_opens_the_database() {
+    use keys_server::{crypto, vault};
+    scratch_home();
+    let file = tempfile::tempdir().unwrap().keep().join("Keys.sqlite");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../web/test/fixtures/unsettled.sqlite"), &file).unwrap();
+    let app = App::new(Options { db_file: Some(file.to_string_lossy().into()), port: PORT, assets: None, presence: false, updates: None });
+    let db = rusqlite::Connection::open(&file).unwrap();
+    let version = || db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(version(), 4);
+    let token = unlock(&app, WEB_PASSWORD).await;
+    let t = Some(token.as_str());
+    assert_eq!(version(), 3);
+    let by = all_entries(&app, t).await;
+    assert_eq!((by["Visa"]["type"].as_str(), by["Visa"]["details"]["expiry"].as_str()), (Some("card"), Some("01/28")));
+    let att = &by["Site"]["attachments"][0];
+    assert!(att.get("key").is_none(), "a file's key stays in the server");
+    let path = format!("/entries/{}/files/{}", by["Site"]["id"].as_str().unwrap(), att["id"].as_str().unwrap());
+    let (s, before) = api(&app, "GET", &path, None, t).await;
+    assert_eq!(s, 200, "{before}");
+
+    // On disk a card is a note, which 0.0.2 can list, and editing it there keeps what it doesn't know.
+    let (_, old) = app.device_key(t, &json!({ "current": WEB_PASSWORD })).await.unwrap();
+    let rows = |table: &str| -> Vec<(String, Vec<u8>)> {
+        let mut st = db.prepare(&format!("SELECT id, blob FROM {table}")).unwrap();
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        rows
+    };
+    for (id, blob) in rows("entries") {
+        let e: Value = crypto::decrypt_json(&old, &blob, &vault::entry_aad(&id)).unwrap();
+        let expected = match e["title"].as_str().unwrap() { "Visa" => ("note", Some("card")), "Me" => ("note", Some("identity")), _ => ("login", None) };
+        assert_eq!((e["type"].as_str().unwrap(), e["kind"].as_str()), expected);
+    }
+
+    // Changing the password as 0.0.2 does: only items and categories move to the new key.
+    let (next, wrap): (Vec<u8>, String) = (vec![7; 32], db.query_row("SELECT value FROM meta WHERE key = 'wrapped_key'", [], |r| r.get(0)).unwrap());
+    for (table, aad) in [("entries", vault::entry_aad as fn(&str) -> String), ("categories", vault::category_aad)] {
+        for (id, blob) in rows(table) {
+            let plain = crypto::decrypt(&old, &blob, &aad(&id)).unwrap();
+            db.execute(&format!("UPDATE {table} SET blob = ? WHERE id = ?"), rusqlite::params![crypto::encrypt(&next, &plain, &aad(&id)).unwrap(), id]).unwrap();
+        }
+    }
+    let kits = || db.query_row("SELECT count(*) FROM meta WHERE key = 'recovery'", [], |r| r.get::<_, i64>(0)).unwrap();
+    assert_eq!(kits(), 1);
+    db.execute("INSERT INTO meta (key, value) VALUES ('wrapped_key', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [format!("{wrap}=")]).unwrap();
+    assert_eq!(kits(), 0, "a kit can't outlive the key it opens");
+    let mut store = keys_server::db::Store::open(&file.to_string_lossy()).unwrap();
+    let site = by["Site"]["id"].as_str().unwrap();
+    let (name, data) = vault::read_file(&mut store, &next, site, att["id"].as_str().unwrap()).unwrap();
+    assert_eq!((name.as_str(), data.as_slice()), ("note.txt", b"a private file".as_slice()));
+    db.execute("DELETE FROM entries WHERE id = ?", [site]).unwrap();
+    assert_eq!(rows("files").len(), 0, "files go with their item, whichever version deletes it");
+
+    // One from a later version isn't refused.
+    db.execute_batch("PRAGMA user_version = 9").unwrap();
+    assert_eq!(keys_server::db::inspect_database(&file), Ok(false));
+}

@@ -135,18 +135,13 @@ pub fn change_password_commit(
         if s.get_meta("wrapped_key")?.as_deref() != Some(previous_wrapped) {
             return Err(HttpError::new(409, "The database changed meanwhile. Try again."));
         }
+        seal_files(s, old_dek)?;
         for table in [Table::Entries, Table::Categories] {
             for row in s.all(table)? {
                 let aad = if table == Table::Entries { entry_aad(&row.id) } else { category_aad(&row.id) };
                 let Ok(plain) = decrypt(old_dek, &row.blob, &aad) else { continue };
                 s.update(table, &row.id, &encrypt(&dek, &plain, &aad)?, row.updated_at, None)?;
             }
-        }
-        for id in s.file_ids(None)? {
-            let Some(mut row) = s.get_file(&id)? else { continue };
-            let Ok(plain) = decrypt(old_dek, &row.blob, &file_aad(&id)) else { continue };
-            row.blob = encrypt(&dek, &plain, &file_aad(&id))?;
-            s.put_file(&row)?;
         }
         s.delete_meta("recovery")?; // the kit opened the old key only: a new one has to be made
         let pin = if cred == Credential::Password { read_pin(s, old_dek)? } else { None };
@@ -201,12 +196,48 @@ pub fn unwrap_recovery(kek: &[u8], wrapped: &str) -> Option<Key> {
 
 // ------------------------------------------------------ attached files
 
-fn store_file(store: &mut Store, key: &[u8], entry_id: &str, name: &str, data: &[u8]) -> Result<Attachment> {
+fn store_file(store: &mut Store, entry_id: &str, name: &str, data: &[u8]) -> Result<Attachment> {
     let id = random_id();
     let created_at = now_ms();
-    let blob = encrypt(key, data, &file_aad(&id))?;
+    let own = Zeroizing::new(random_bytes(KEY_BYTES));
+    let blob = encrypt(&own, data, &file_aad(&id))?;
     store.put_file(&FileRow { id: id.clone(), entry_id: entry_id.into(), blob, created_at })?;
-    Ok(Attachment { id, name: name.into(), size: data.len() as i64, created_at })
+    Ok(Attachment { id, name: name.into(), size: data.len() as i64, created_at, key: STANDARD.encode(&own) })
+}
+
+/// Unreleased builds encrypted files with the vault key: gives those their own (see Attachment::key).
+pub fn seal_files(store: &mut Store, key: &[u8]) -> Result<()> {
+    for row in store.all(Table::Entries)? {
+        let Ok(Entry { mut data, .. }) = read_entry(key, &row) else { continue };
+        let mut changed = false;
+        for a in data.attachments.iter_mut().filter(|a| a.key.is_empty()) {
+            let Some(mut file) = store.get_file(&a.id)? else { continue };
+            let Ok(plain) = decrypt(key, &file.blob, &file_aad(&a.id)) else { continue };
+            let own = Zeroizing::new(random_bytes(KEY_BYTES));
+            file.blob = encrypt(&own, &plain, &file_aad(&a.id))?;
+            store.put_file(&file)?;
+            a.key = STANDARD.encode(&own);
+            changed = true;
+        }
+        if changed {
+            store.update(Table::Entries, &row.id, &seal_entry(key, &row.id, &data)?, row.updated_at, None)?;
+        }
+    }
+    Ok(())
+}
+
+/// Rewrites what an unreleased build saved so that every version of Keys can open it.
+pub fn settle_format(store: &mut Store, key: &[u8]) -> Result<()> {
+    store.transaction(|s| {
+        seal_files(s, key)?;
+        for row in s.all(Table::Entries)? {
+            let Ok(entry) = read_entry(key, &row) else { continue };
+            if !FIRST_TYPES.contains(&entry.data.kind.as_str()) {
+                s.update(Table::Entries, &row.id, &seal_entry(key, &row.id, &entry.data)?, row.updated_at, None)?;
+            }
+        }
+        s.settle()
+    })
 }
 
 pub fn add_file(store: &mut Store, key: &[u8], id: &str, name: &str, data: &[u8]) -> Result<Entry> {
@@ -217,7 +248,7 @@ pub fn add_file(store: &mut Store, key: &[u8], id: &str, name: &str, data: &[u8]
         if get_entry(s, key, id)?.data.attachments.len() >= MAX_FILES {
             return Err(HttpError::new(400, format!("An item can have up to {MAX_FILES} files")));
         }
-        let file = store_file(s, key, id, name, data)?;
+        let file = store_file(s, id, name, data)?;
         patch_entry(s, key, id, |d| d.attachments.push(file), None, true)?;
         get_entry(s, key, id)
     })
@@ -230,7 +261,8 @@ fn no_file() -> HttpError {
 pub fn read_file(store: &mut Store, key: &[u8], id: &str, file_id: &str) -> Result<(String, Zeroizing<Vec<u8>>)> {
     let meta = get_entry(store, key, id)?.data.attachments.into_iter().find(|a| a.id == file_id).ok_or_else(no_file)?;
     let row = store.get_file(file_id)?.ok_or_else(no_file)?;
-    Ok((meta.name, decrypt(key, &row.blob, &file_aad(file_id))?))
+    let own = Zeroizing::new(crate::crypto::b64_lenient(&meta.key));
+    Ok((meta.name, decrypt(if own.is_empty() { key } else { &own }, &row.blob, &file_aad(file_id))?))
 }
 
 pub fn remove_file(store: &mut Store, key: &[u8], id: &str, file_id: &str) -> Result<Entry> {
@@ -283,7 +315,13 @@ pub fn update_settings(store: &mut Store, patch: &Value) -> Result<Settings> {
 // ------------------------------------------------------------- entries
 
 pub fn read_entry(key: &[u8], row: &Row) -> std::result::Result<Entry, DecryptionError> {
-    let data: EntryData = decrypt_json(key, &row.blob, &entry_aad(&row.id))?;
+    let mut data: EntryData = decrypt_json(key, &row.blob, &entry_aad(&row.id))?;
+    // A type newer than this version stays a note, and keeps its `kind`.
+    if data.extra.get("kind").and_then(Value::as_str).is_some_and(|k| ENTRY_TYPES.contains(&k)) {
+        if let (Some(Value::String(kind)), "note") = (data.extra.shift_remove("kind"), data.kind.as_str()) {
+            data.kind = kind;
+        }
+    }
     Ok(Entry {
         data,
         id: row.id.clone(),
@@ -291,6 +329,15 @@ pub fn read_entry(key: &[u8], row: &Row) -> std::result::Result<Entry, Decryptio
         updated_at: row.updated_at,
         revision: entry_revision(row.revision, row.updated_at, row.deleted_at),
     })
+}
+
+fn seal_entry(key: &[u8], id: &str, data: &EntryData) -> Result<Vec<u8>> {
+    if FIRST_TYPES.contains(&data.kind.as_str()) {
+        return Ok(encrypt_json(key, data, &entry_aad(id))?);
+    }
+    let mut data = data.clone();
+    data.extra.insert("kind".into(), Value::String(std::mem::replace(&mut data.kind, "note".into())));
+    Ok(encrypt_json(key, &data, &entry_aad(id))?)
 }
 
 fn readable(key: &[u8], rows: &[Row]) -> Result<Vec<Entry>> {
@@ -356,7 +403,7 @@ pub fn purge_entries(store: &mut Store, ids: &[String]) -> Result<()> {
                 return Err(HttpError::new(404, "That item isn’t in Recently deleted"));
             }
             s.delete(Table::Entries, id)?;
-            for file in s.file_ids(Some(id))? {
+            for file in s.file_ids(id)? {
                 s.delete_file(&file)?;
             }
         }
@@ -396,13 +443,13 @@ pub fn create_entry(store: &mut Store, key: &[u8], input: EntryInput, extras: En
     data.history = extras.history.into_iter().take(HISTORY_LIMIT).collect();
     data.passkeys = extras.passkeys;
     for (name, file) in &extras.files {
-        data.attachments.push(store_file(store, key, &id, name, file)?);
+        data.attachments.push(store_file(store, &id, name, file)?);
     }
     data.breach = None;
     let created_at = extras.created_at.unwrap_or(now);
     store.insert(Table::Entries, &Row {
         id: id.clone(),
-        blob: encrypt_json(key, &data, &entry_aad(&id))?,
+        blob: seal_entry(key, &id, &data)?,
         created_at,
         updated_at: now,
         deleted_at: None,
@@ -442,7 +489,7 @@ pub fn update_entry(store: &mut Store, key: &[u8], id: &str, input: EntryInput) 
     };
     let updated_at = if strip(old) == strip(&data) { existing.updated_at } else { now };
     let revision = now.max(existing.revision + 1);
-    store.update(Table::Entries, id, &encrypt_json(key, &data, &entry_aad(id))?, updated_at, Some(revision))?;
+    store.update(Table::Entries, id, &seal_entry(key, id, &data)?, updated_at, Some(revision))?;
     Ok(Entry { data, id: id.to_string(), created_at: existing.created_at, updated_at, revision })
 }
 
@@ -466,7 +513,7 @@ pub fn patch_entry(
     }
     patch(&mut data);
     let revision = user_change.then(|| now_ms().max(entry.revision + 1));
-    store.update(Table::Entries, id, &encrypt_json(key, &data, &entry_aad(id))?, row.updated_at, revision)?;
+    store.update(Table::Entries, id, &seal_entry(key, id, &data)?, row.updated_at, revision)?;
     Ok(())
 }
 

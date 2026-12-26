@@ -4,7 +4,7 @@ import path from 'node:path';
 import express from 'express';
 import { getPublicSuffix } from 'tldts';
 import type { NextFunction, Request, Response } from 'express';
-import { backUp } from './backups.ts';
+import { tidyOnUnlock } from './backups.ts';
 import { randomId, randomToken, safeEqual } from './crypto.ts';
 import type { QuickUnlock } from './pin.ts';
 import { SESSION_HEADER } from './security.ts';
@@ -462,8 +462,8 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
     }
     const pin = vault.readPin(key);
     if (pin) await quick.arm(key, pin);
+    tidyOnUnlock(vault, key);
     sessions.open(key);
-    backUp(vault.store);
     res.json({ unlocked: true });
   });
 

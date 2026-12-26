@@ -28,6 +28,10 @@ export interface Row {
 export const entryRevision = (row: Pick<Row, 'revision' | 'updated_at' | 'deleted_at'>): number =>
   Math.max(row.revision ?? 0, row.updated_at, row.deleted_at ?? 0);
 
+/**
+ * Finished: apps up to 0.0.2 refuse a file with a higher `user_version`, so it stays at 3 for good.
+ * Anything newer goes in ADDITIONS, which older apps don't notice.
+ */
 const MIGRATIONS: string[] = [
   `CREATE TABLE meta (
      key   TEXT PRIMARY KEY,
@@ -48,15 +52,31 @@ const MIGRATIONS: string[] = [
   // Recently deleted: an item stays (encrypted, as before) until it's deleted for good.
   `ALTER TABLE entries ADD COLUMN deleted_at INTEGER;`,
   `ALTER TABLE entries ADD COLUMN revision INTEGER;`,
-  // Attached files, encrypted like items, apart from them so lists and audits don't read them.
-  `CREATE TABLE files (
-     id         TEXT PRIMARY KEY,
-     entry_id   TEXT NOT NULL,
-     blob       BLOB NOT NULL,
-     created_at INTEGER NOT NULL
-   );
-   CREATE INDEX files_entry ON files (entry_id);`,
 ];
+
+/**
+ * Added to every database this version opens. Attached files are encrypted, and apart from items so
+ * lists and audits don't read them. The triggers also work inside older apps, which don't know about
+ * files (deleted with their item) or the emergency kit (it can't outlive the key it opens).
+ */
+const ADDITIONS = `CREATE TABLE IF NOT EXISTS files (
+    id         TEXT PRIMARY KEY,
+    entry_id   TEXT NOT NULL,
+    blob       BLOB NOT NULL,
+    created_at INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS files_entry ON files (entry_id);
+  CREATE TRIGGER IF NOT EXISTS files_follow_entry AFTER DELETE ON entries BEGIN
+    DELETE FROM files WHERE entry_id = OLD.id;
+  END;
+  CREATE TRIGGER IF NOT EXISTS recovery_follows_key AFTER UPDATE OF value ON meta
+  WHEN NEW.key = 'wrapped_key' AND NEW.value <> OLD.value BEGIN
+    DELETE FROM meta WHERE key = 'recovery';
+  END;`;
+
+/** What unreleased builds wrote, before the version number was settled. Vault.settleFormat brings it back to 3. */
+const UNSETTLED = 4;
+const versionOf = (db: DatabaseSync) => (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
 
 export interface FileRow {
   id: string;
@@ -115,10 +135,8 @@ export function inspectDatabase(file: string): { empty: boolean } {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
     const tables = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((t) => t.name);
-    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
     if (tables.length === 0) return { empty: true };
     if (!TABLES.every((t) => tables.includes(t))) throw new Error('That SQLite file isn’t a Keys database');
-    if (version > MIGRATIONS.length) throw new Error('That database was made by a newer version of Keys');
     const check = db.prepare('PRAGMA quick_check').get() as { quick_check: string };
     if (check.quick_check !== 'ok') throw new Error('That database file is damaged');
     return { empty: false };
@@ -285,14 +303,21 @@ export class Store {
   }
 
   private static migrate(db: DatabaseSync): void {
-    const version = (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version;
-    if (version > MIGRATIONS.length) throw new Error('That database was made by a newer version of Keys');
-    for (let v = version; v < MIGRATIONS.length; v++) {
+    for (let v = versionOf(db); v < MIGRATIONS.length; v++) {
       Store.runTransaction(db, () => {
         db.exec(MIGRATIONS[v]!);
         db.exec(`PRAGMA user_version = ${v + 1}`);
       });
     }
+    db.exec(ADDITIONS);
+  }
+
+  get unsettled(): boolean {
+    return versionOf(this.db) === UNSETTLED;
+  }
+
+  settle(): void {
+    this.db.exec(`PRAGMA user_version = ${MIGRATIONS.length}`);
   }
 
   transaction<T>(fn: () => T): T {
@@ -388,10 +413,9 @@ export class Store {
     return (this.db.prepare('SELECT id, entry_id, blob, created_at FROM files WHERE id = ?').get(id) as unknown as FileRow | undefined) ?? null;
   }
 
-  fileIds(entryId?: string): string[] {
+  fileIds(entryId: string): string[] {
     this.refresh();
-    const rows = entryId === undefined ? this.db.prepare('SELECT id FROM files').all() : this.db.prepare('SELECT id FROM files WHERE entry_id = ?').all(entryId);
-    return (rows as { id: string }[]).map((r) => r.id);
+    return (this.db.prepare('SELECT id FROM files WHERE entry_id = ?').all(entryId) as { id: string }[]).map((r) => r.id);
   }
 
   putFile(row: FileRow): void {
@@ -413,6 +437,7 @@ export class Store {
         const insert = this.db.prepare(`INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`);
         for (const row of other.prepare(`SELECT ${names.join(', ')} FROM ${table}`).iterate()) insert.run(...names.map((n) => row[n]!));
       }
+      this.db.exec(`PRAGMA user_version = ${versionOf(other)}`);
     });
   }
 
