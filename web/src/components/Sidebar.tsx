@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent, MouseEvent, ReactNode } from 'react';
-import { FileKey2, FolderOpen, KeyRound, Layers, LifeBuoy, Lock, Monitor, Moon, NotebookPen, Pencil, Plus, Search, SlidersHorizontal, ShieldCheck, Sparkles, Star, Sun, Trash2, TriangleAlert } from 'lucide-react';
+import { CreditCard, FileKey2, FolderOpen, IdCard, KeyRound, Layers, LifeBuoy, Lock, Monitor, Moon, NotebookPen, Pencil, Plus, Search, SlidersHorizontal, ShieldCheck, Sparkles, Star, Sun, Trash2, TriangleAlert } from 'lucide-react';
 import { useSettings } from '../context.tsx';
 import type { Appearance, Category, CategoryColor, EntrySummary, EntryType, SyncStatus } from '../../shared/types.ts';
 import { modKey, TYPE_LABELS } from '../util.ts';
@@ -21,6 +21,8 @@ export const TYPE_ICONS: Record<EntryType, ReactNode> = {
   note: <NotebookPen size={16} />,
   apiKey: <FileKey2 size={16} />,
   recovery: <LifeBuoy size={16} />,
+  card: <CreditCard size={16} />,
+  identity: <IdCard size={16} />,
 };
 
 export function viewKey(v: View): string {
@@ -30,7 +32,7 @@ export function viewKey(v: View): string {
 }
 
 /** Badge colour for each section of the sidebar. */
-const TYPE_TONES: Record<EntryType, string> = { login: 'blue', note: 'orange', apiKey: 'violet', recovery: 'teal' };
+const TYPE_TONES: Record<EntryType, string> = { login: 'blue', note: 'orange', apiKey: 'violet', recovery: 'teal', card: 'emerald', identity: 'sky' };
 const CATEGORY_TONES = ['pink', 'cyan', 'lime', 'indigo', 'amber', 'rose', 'emerald', 'sky'];
 
 function NavItem({

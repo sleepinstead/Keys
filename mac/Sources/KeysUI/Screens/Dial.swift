@@ -49,6 +49,8 @@ struct Dial: View {
     var iconScale: CGFloat = 1
     /// CSS zoom thickens SVG strokes on top of scaling the drawing.
     var zoom: CGFloat = 1
+    /// Waiting for a finger on Touch ID: the hub opens up around its mark.
+    var touch: TouchID.Wait?
     @State private var spin = DialSpin()
     @Environment(\.pal) private var pal
 
@@ -75,6 +77,7 @@ struct Dial: View {
         let accent = state == .ready || state == .success ? pal.good : state == .error ? pal.danger : pal.text
         let edge = state == .success ? pal.good : state == .error ? pal.danger : pal.text
         let ink = state == .busy ? pal.text3 : edge
+        let touching = touch != nil && (state == .idle || state == .success)
         ZStack {
             Group {
                 Arc(r: 97, gap: 6).stroke(accent.color, style: StrokeStyle(lineWidth: 1.5 * k * zoom, lineCap: .round))
@@ -93,16 +96,21 @@ struct Dial: View {
                 .overlay { Circle().strokeBorder(edge.color, lineWidth: 1) }
                 .background { Circle().inset(by: 2).fill(Color.black.opacity(0.18)).blur(radius: 4).offset(y: 3) }
                 .overlay {
-                    let mark = state == .success ? "Check" : state == .error ? "X" : "Lock"
+                    let mark = touching ? "Touch" : state == .success ? "Check" : state == .error ? "X" : "Lock"
                     ZStack {
-                        Icon(mark, (mark == "Lock" ? 19 : 22) * iconScale, stroke: (mark == "Lock" ? 2 : 2.4) * zoom)
+                        Group {
+                            if touching, let touch { TouchMark(wait: touch).id(ObjectIdentifier(touch)).frame(width: TouchID.Wait.size, height: TouchID.Wait.size) } else {
+                                Icon(mark, (mark == "Lock" ? 19 : 22) * iconScale, stroke: (mark == "Lock" ? 2 : 2.4) * zoom)
+                            }
+                        }
                             .id(mark)
-                            .transition(Motion.reduced ? .identity : .asymmetric(insertion: .scale(scale: 0.7).combined(with: .opacity), removal: .identity))
+                            .transition(Motion.reduced ? .identity : .asymmetric(insertion: touching ? .opacity : .scale(scale: 0.7).combined(with: .opacity), removal: .identity))
                     }
                     .foregroundStyle(ink.color)
                     .animation(Motion.ease(0.2), value: mark)
                 }
-                .frame(width: size * 0.27, height: size * 0.27)
+                .frame(width: size * (touching ? 0.52 : 0.27), height: size * (touching ? 0.52 : 0.27))
+                .animation(Motion.reduced ? nil : .spring(duration: 0.45, bounce: 0.25), value: touching)
                 .animation(Motion.ease(0.3), value: ink)
         }
         .frame(width: size, height: size)

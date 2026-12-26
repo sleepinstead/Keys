@@ -24,6 +24,10 @@ test('a login only matches pages on its own site', () => {
   assert.ok(!matchesSite('', 'https://github.com/'));
   assert.ok(!matchesSite('github.com', 'chrome://settings'));
   assert.ok(!matchesSite('com', 'https://anything.com/'), 'a bare suffix matches nothing extra');
+  assert.ok(matchesSite('github.io', 'https://github.io/'), 'a shared address still matches itself');
+  assert.ok(!matchesSite('github.io', 'https://someone.github.io/'), 'but not the people under it');
+  assert.ok(!matchesSite('co.uk', 'https://bank.co.uk/'));
+  assert.ok(matchesSite('me.github.io', 'https://blog.me.github.io/'));
 });
 
 test('pairing, autofill and locking through the extension API', async () => {
@@ -125,7 +129,7 @@ test('pairing, autofill and locking through the extension API', async () => {
 
     // Filling only works on the login's own site.
     const filled = await ext('POST', '/fill', { id: gh, url: 'https://github.com/login' });
-    assert.deepEqual(filled.body, { username: 'me', password: 'gh-new' });
+    assert.deepEqual(filled.body, { username: 'me', password: 'gh-new', code: null });
     assert.equal((await ext('POST', '/fill', { id: gh, url: 'https://evil.example/login' })).body.code, 'WRONG_SITE');
 
     // Lock from the extension: the app's session ends too, and nothing can be read.

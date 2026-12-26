@@ -8,6 +8,8 @@ pub mod updates;
 use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, Request, StatusCode};
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use http_body_util::BodyExt;
 use keys_server::{App, Options};
 use serde_json::{json, Value};
@@ -15,7 +17,7 @@ use std::borrow::Cow;
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::sync::{Arc, Mutex, OnceLock};
 use tower::ServiceExt;
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
 pub type Events = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -33,7 +35,46 @@ impl Core {
         Core { router: app.router(), app, port, token: Mutex::new(None) }
     }
 
+    /// What only this app may ask, never a browser: Touch ID and locking when the Mac sleeps.
+    async fn native(&self, path: &str, mut body: Vec<u8>) -> Option<(u16, Vec<u8>)> {
+        let token = self.token.lock().unwrap().clone();
+        let mut input: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+        let out = match path {
+            "/device/id" => Ok(json!({ "id": self.app.device_id() })),
+            "/device/key" => self.app.device_key(token.as_deref(), &input).await.map(|(id, key)| json!({ "id": id, "key": STANDARD.encode(&key[..]) })),
+            "/device/unlock" => {
+                let key = Zeroizing::new(STANDARD.decode(input["key"].as_str().unwrap_or("")).unwrap_or_default());
+                let opened = self.app.unlock_with_key(token.as_deref(), input["id"].as_str().unwrap_or(""), key);
+                opened.map(|mut v| {
+                    if let Some(Value::String(t)) = v.as_object_mut().and_then(|o| o.shift_remove("sessionToken")) {
+                        *self.token.lock().unwrap() = Some(t);
+                    }
+                    v
+                })
+            }
+            "/device/sleep" => {
+                let locked = self.app.sleep_lock();
+                if locked {
+                    *self.token.lock().unwrap() = None;
+                }
+                Ok(json!({ "locked": locked }))
+            }
+            _ => return None,
+        };
+        body.zeroize();
+        if let Some(Value::String(k)) = input.get_mut("key") {
+            k.zeroize();
+        }
+        Some(match out {
+            Ok(v) => (200, v.to_string().into_bytes()),
+            Err(e) => (e.status, json!({ "error": e.message, "code": e.code }).to_string().into_bytes()),
+        })
+    }
+
     pub async fn request(&self, method: &str, path: &str, body: Vec<u8>) -> (u16, Vec<u8>) {
+        if path.starts_with("/device/") {
+            return self.native(path, body).await.unwrap_or_else(|| (404, br#"{"error":"Not found"}"#.to_vec()));
+        }
         let mut req = Request::builder()
             .method(method)
             .uri(format!("/api{path}"))
@@ -236,6 +277,16 @@ pub fn call(name: &str, input: &Value) -> Value {
         "entropy" => json!(generator::entropy(&options())),
         "pin_problem" => json!(generator::pin_problem(input["pin"].as_str().unwrap_or(""), input["length"].as_u64().unwrap_or(0) as usize)),
         "host" => json!(keys_server::util::host_of(input.as_str().unwrap_or(""))),
+        // The current code and how long each lasts (s); null if the key can't be read.
+        "totp" => match keys_server::totp::parse(input["key"].as_str().unwrap_or("")) {
+            Some(t) => {
+                let now = input["now"].as_i64().unwrap_or(0);
+                json!({ "code": keys_server::totp::code(&t, now), "period": t.period })
+            }
+            None => Value::Null,
+        },
+        "subtitle" => json!(keys_server::details::subtitle(input["type"].as_str().unwrap_or(""), input["details"].as_object().unwrap_or(&serde_json::Map::new()))),
+        "expiry" => json!(keys_server::details::tidy_expiry(input.as_str().unwrap_or(""))),
         _ => Value::Null,
     }
 }

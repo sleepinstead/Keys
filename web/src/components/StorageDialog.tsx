@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { DatabaseZap, FolderOpen } from 'lucide-react';
 import { api, errorMessage } from '../api.ts';
 import type { Credential, StorageInfo, VaultStatus } from '../../shared/types.ts';
+import { BackupsDialog } from './BackupsDialog.tsx';
 import { CREDENTIAL_NAMES } from './credential.tsx';
 import { Button, Dialog, OtpInput } from './ui.tsx';
 import { cloudFolders } from '../util.ts';
@@ -181,6 +182,7 @@ export function StorageDialog({
  */
 export function StorageUnavailable({ storage, onChanged }: { storage: StorageInfo; onChanged: () => void }) {
   const [mode, setMode] = useState<StorageMode | null>(null);
+  const [backups, setBackups] = useState(false);
   const [busy, setBusy] = useState<'retry' | 'default' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -220,12 +222,16 @@ export function StorageUnavailable({ storage, onChanged }: { storage: StorageInf
             <Button variant="outline" className="btn-block" onClick={() => setMode('connect')}>
               Choose another file
             </Button>
+            <Button variant="outline" className="btn-block" onClick={() => setBackups(true)}>
+              Restore a backup
+            </Button>
             <button type="button" className="text-btn" disabled={busy !== null} onClick={() => void run('default')}>
               Use the built-in database instead
             </button>
           </div>
         </section>
       </div>
+      <BackupsDialog open={backups} credential={null} onClose={() => setBackups(false)} onRestored={() => onChanged()} />
       <StorageDialog mode={mode} storage={storage} credential={null} onClose={() => setMode(null)} onDone={() => onChanged()} />
     </main>
   );

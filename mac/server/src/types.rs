@@ -4,7 +4,7 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
 
-pub const ENTRY_TYPES: [&str; 4] = ["login", "note", "apiKey", "recovery"];
+pub const ENTRY_TYPES: [&str; 6] = ["login", "note", "apiKey", "recovery", "card", "identity"];
 
 pub const CATEGORY_COLORS: [&str; 14] =
     ["gray", "red", "orange", "amber", "yellow", "lime", "green", "teal", "cyan", "blue", "indigo", "violet", "pink", "rose"];
@@ -53,6 +53,42 @@ pub struct Strength {
     pub crack_time: String,
 }
 
+/// A file kept with an item. Its contents are a separate encrypted row.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Attachment {
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(deserialize_with = "lenient_i64", default)]
+    pub size: i64,
+    #[serde(deserialize_with = "lenient_i64", default)]
+    pub created_at: i64,
+}
+
+pub const MAX_FILE_BYTES: usize = 10 * 1024 * 1024;
+pub const MAX_FILES: usize = 10;
+pub const MAX_WEBSITES: usize = 20;
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Passkey {
+    /// base64url
+    pub credential_id: String,
+    pub rp_id: String,
+    /// base64url
+    #[serde(default)]
+    pub user_handle: String,
+    #[serde(default)]
+    pub user_name: String,
+    #[serde(default)]
+    pub user_display_name: String,
+    /// PKCS#8, base64. Never sent to the app.
+    pub private_key: String,
+    #[serde(deserialize_with = "lenient_i64", default)]
+    pub created_at: i64,
+}
+
 /// What the client sends for a new or edited item.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -69,6 +105,34 @@ pub struct EntryInput {
     pub favorite: bool,
     pub icon: String,
     pub custom_fields: Vec<CustomField>,
+    #[serde(default)]
+    pub totp: String,
+    #[serde(default)]
+    pub urls: Vec<String>,
+    #[serde(default)]
+    pub details: Map<String, Value>,
+}
+
+impl EntryInput {
+    /// A login with nothing but these.
+    pub fn login(title: String, username: String, password: String, url: String) -> Self {
+        EntryInput {
+            kind: "login".into(),
+            title,
+            username,
+            password,
+            url,
+            notes: String::new(),
+            codes: String::new(),
+            category_id: None,
+            favorite: false,
+            icon: String::new(),
+            custom_fields: vec![],
+            totp: String::new(),
+            urls: vec![],
+            details: Map::new(),
+        }
+    }
 }
 
 /// Everything inside an entry's ciphertext.
@@ -97,6 +161,20 @@ pub struct EntryData {
     pub icon: String,
     #[serde(default)]
     pub custom_fields: Vec<CustomField>,
+    /// Two-factor key: an otpauth:// link or the bare base32 secret.
+    #[serde(default)]
+    pub totp: String,
+    /// Other websites this login also works on; `url` is the main one.
+    #[serde(default)]
+    pub urls: Vec<String>,
+    /// A card's or identity's fields (details.rs).
+    #[serde(default)]
+    pub details: Map<String, Value>,
+    /// Managed by their own requests, never by saving the item.
+    #[serde(default)]
+    pub attachments: Vec<Attachment>,
+    #[serde(default)]
+    pub passkeys: Vec<Passkey>,
     #[serde(deserialize_with = "lenient_i64", default)]
     pub password_updated_at: i64,
     #[serde(default)]
@@ -124,6 +202,11 @@ impl EntryData {
             favorite: input.favorite,
             icon: input.icon,
             custom_fields: input.custom_fields,
+            totp: input.totp,
+            urls: input.urls,
+            details: input.details,
+            attachments: vec![],
+            passkeys: vec![],
             password_updated_at: 0,
             history: vec![],
             breach: None,
@@ -144,6 +227,9 @@ impl EntryData {
             favorite: self.favorite,
             icon: self.icon.clone(),
             custom_fields: self.custom_fields.clone(),
+            totp: self.totp.clone(),
+            urls: self.urls.clone(),
+            details: self.details.clone(),
         }
     }
 }
@@ -159,6 +245,20 @@ pub struct Entry {
     pub revision: i64,
 }
 
+impl Entry {
+    /// As the app gets it: a passkey's private key stays here.
+    pub fn public(&self) -> Value {
+        let mut v = serde_json::json!(self);
+        for p in v["passkeys"].as_array_mut().into_iter().flatten() {
+            if let Some(o) = p.as_object_mut() {
+                o.shift_remove("privateKey");
+                o.shift_remove("userHandle");
+            }
+        }
+        v
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EntrySummary {
@@ -172,6 +272,7 @@ pub struct EntrySummary {
     pub favorite: bool,
     pub icon: String,
     pub has_password: bool,
+    pub has_totp: bool,
     pub created_at: i64,
     pub updated_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,16 +281,18 @@ pub struct EntrySummary {
 
 impl EntrySummary {
     pub fn of(e: &Entry) -> Self {
+        let subtitle = crate::details::subtitle(&e.data.kind, &e.data.details);
         EntrySummary {
             id: e.id.clone(),
             kind: e.data.kind.clone(),
             title: e.data.title.clone(),
-            username: e.data.username.clone(),
+            username: if subtitle.is_empty() { e.data.username.clone() } else { subtitle },
             url: e.data.url.clone(),
             category_id: e.data.category_id.clone(),
             favorite: e.data.favorite,
             icon: e.data.icon.clone(),
             has_password: !e.data.password.is_empty(),
+            has_totp: !e.data.totp.is_empty(),
             created_at: e.created_at,
             updated_at: e.updated_at,
             deleted_at: None,
@@ -257,6 +360,8 @@ pub struct HideIcons {
     #[serde(rename = "apiKey")]
     pub api_key: bool,
     pub recovery: bool,
+    pub card: bool,
+    pub identity: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -267,6 +372,7 @@ pub struct Settings {
     pub outdated_days: i64,
     pub breach_check_enabled: bool,
     pub lock_on_hidden_seconds: i64,
+    pub lock_on_sleep: bool,
     pub generator: GeneratorOptions,
     pub appearance: String,
     pub hide_icons: HideIcons,
@@ -281,9 +387,10 @@ impl Default for Settings {
             outdated_days: 365,
             breach_check_enabled: false,
             lock_on_hidden_seconds: 0,
+            lock_on_sleep: true,
             generator: GeneratorOptions::default(),
             appearance: "system".into(),
-            hide_icons: HideIcons { login: false, note: true, api_key: true, recovery: true },
+            hide_icons: HideIcons { login: false, note: true, api_key: true, recovery: true, card: true, identity: true },
             categories_enabled: true,
         }
     }

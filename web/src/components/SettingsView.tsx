@@ -11,7 +11,10 @@ import { isWeakPin } from '../../shared/generator.ts';
 import { CREDENTIAL_NAMES, choiceFromCredential, CredentialPicker } from './credential.tsx';
 import type { CredentialChoice } from './credential.tsx';
 
-import { cloudFolders, downloadFile, plural, timeAgo, TYPE_LABELS } from '../util.ts';
+import { cloudFolders, downloadFile, fileBase64, formatSize, plural, timeAgo, TYPE_LABELS } from '../util.ts';
+import { CredentialField } from './CredentialField.tsx';
+import { BackupsDialog } from './BackupsDialog.tsx';
+import { RecoveryKitRow } from './RecoveryKit.tsx';
 import { StorageDialog } from './StorageDialog.tsx';
 import { ColorMenu } from './ColorMenu.tsx';
 import { Select } from './Select.tsx';
@@ -20,14 +23,14 @@ import { Button, Dialog, Field, IconButton, Input, OtpInput, RadioGroup, RadioOp
 
 const searchTerms = {
   appearance: 'appearance theme system light dark mode',
-  icons: 'icons website favicons logins notes API keys recovery codes',
-  credential: 'change unlock method master password PIN none credential',
+  icons: 'icons website favicons logins notes API keys recovery codes cards identities',
+  credential: 'change unlock method master password PIN none credential emergency kit recovery key forgot print',
   locking: 'locking',
   pin: 'unlock with a PIN quick unlock setup change master password',
   audit: 'security audit',
   storage: 'database file location path connect move create new empty database erase wipe iCloud Google Drive',
   sharing: 'your other devices computers sync shared conflicts conflicting copy merge',
-  backup: 'backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password',
+  backup: 'backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password KeePass automatic backups copies',
   categories: 'categories folders manage rename create delete add recolour organize',
   browser: 'browser extension connect pair code disconnect Chrome Edge Brave Chromium autofill',
 };
@@ -136,6 +139,7 @@ export function SettingsView({
     ['automatic', 'automatic unlock open without master password PIN'],
     ['idle', 'lock after inactivity idle timeout'],
     ['background', 'lock in the background switch tabs minimise minimize window'],
+    ['sleep', 'lock when this computer sleeps sleep wake lid'],
     ['clipboard', 'clear copied secrets passwords codes clipboard'],
   ]);
   if (!vaultStatus || credential.type === 'none') lockingRows.delete('automatic');
@@ -248,7 +252,7 @@ export function SettingsView({
               </div>
             </Section>
 
-            {vaultStatus && <CredentialSection credential={credential} onChanged={refreshStatus} />}
+            {vaultStatus && <CredentialSection credential={credential} recoveryKit={vaultStatus.recoveryKit} onChanged={refreshStatus} />}
             <Section section="locking" title="Locking">
               <div className="group">
                 {vaultStatus && lockingRows.has('automatic') && <AutoUnlockRow status={vaultStatus} onChanged={updateVaultStatus} />}
@@ -277,6 +281,15 @@ export function SettingsView({
                     [300, '5 min'],
                   ]}
                 />}
+                {lockingRows.has('sleep') && <div className="setting-row">
+                  <div>
+                    <label htmlFor="setting-lock-sleep" className="setting-label">
+                      Lock when this computer sleeps
+                    </label>
+                    <div className="setting-desc">So it’s locked when you come back.</div>
+                  </div>
+                  <Switch id="setting-lock-sleep" checked={settings.lockOnSleep} onChange={(v) => save({ lockOnSleep: v })} label="Lock when this computer sleeps" />
+                </div>}
                 {lockingRows.has('clipboard') && <SelectRow
                   label="Clear copied secrets"
                   desc="Wipes passwords and codes from the clipboard"
@@ -339,13 +352,6 @@ function shortPath(p: string): string {
   const home = p.match(/^\/Users\/[^/]+/)?.[0];
   const nice = (home ? '~' + p.slice(home.length) : p).replace('~/Library/Mobile Documents/com~apple~CloudDocs', 'iCloud Drive').replace(/^~\/Library\/CloudStorage\/GoogleDrive-[^/]+\/My Drive/, 'Google Drive');
   return nice;
-}
-
-function formatSize(bytes: number | null): string {
-  if (bytes === null) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
 /** The same file on other computers: who else has it open, and conflict copies to merge. */
@@ -578,39 +584,6 @@ function AutoUnlockRow({ status, onChanged }: { status: VaultStatus; onChanged: 
         </form>
       </Dialog>
     </>
-  );
-}
-
-/** The current credential, in whatever form the vault uses: text or OTP boxes. */
-function CredentialField({
-  credential,
-  id,
-  label,
-  value,
-  onChange,
-  hint,
-}: {
-  credential: Credential;
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  hint?: string;
-}) {
-  if (credential.type === 'pin') {
-    return (
-      <div className="field">
-        <span className="field-label">{label}</span>
-        <OtpInput id={id} label={label} length={credential.length} value={value} onChange={onChange} size="md" />
-        {hint && <div className="field-hint">{hint}</div>}
-      </div>
-    );
-  }
-
-  return (
-    <Field label={label} htmlFor={id} hint={hint}>
-      <Input id={id} type="password" className="input" autoComplete="current-password" value={value} onChange={(e) => onChange(e.target.value)} />
-    </Field>
   );
 }
 
@@ -1001,7 +974,7 @@ function CategoriesSection({ categories, onChanged }: { categories: Category[]; 
 }
 
 /** A small tile that says how Keys unlocks today; the change itself happens in a dialog. */
-function CredentialSection({ credential, onChanged }: { credential: Credential; onChanged: () => Promise<void> }) {
+function CredentialSection({ credential, recoveryKit, onChanged }: { credential: Credential; recoveryKit: boolean; onChanged: () => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const [session, setSession] = useState(0);
   const name = CREDENTIAL_NAMES[credential.type];
@@ -1013,7 +986,7 @@ function CredentialSection({ credential, onChanged }: { credential: Credential; 
       <div className="setting-row">
         <div>
           <div className="setting-label">{unprotected ? 'No password or PIN' : credential.type === 'pin' ? `${credential.length}-digit PIN` : `Unlocks with a ${name}`}</div>
-          <div className="setting-desc">{unprotected ? 'Anyone with access to Keys or a copy of this database can open it.' : 'Can’t be recovered if you forget it.'}</div>
+          <div className="setting-desc">{unprotected ? 'Anyone with access to Keys or a copy of this database can open it.' : recoveryKit ? 'If you forget it, only your emergency kit can open your vault.' : 'Can’t be recovered if you forget it.'}</div>
         </div>
         <Button
           variant="outline"
@@ -1026,6 +999,7 @@ function CredentialSection({ credential, onChanged }: { credential: Credential; 
           Change
         </Button>
       </div>
+      {!unprotected && <RecoveryKitRow credential={credential} on={recoveryKit} onChanged={onChanged} />}
       </div>
       <Dialog
         open={open}
@@ -1134,7 +1108,7 @@ function CredentialForm({ credential, onChanged, onDone }: { credential: Credent
               <NewPinFields idPrefix="cp-pin" length={choice.pinLength} value={next} again={again} onValue={setNext} onAgain={setAgain} />
             ) : null}
           </motion.div>
-        <p className="field-hint">Keys makes a new vault key. Older copies of your database keep their existing unlock method.</p>
+        <p className="field-hint">Keys makes a new vault key. Older copies of your database keep their existing unlock method. An emergency kit you made before stops working.</p>
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -1286,7 +1260,7 @@ function BrowserSection({ initial, connect, onConnectDone }: { initial: BrowserP
 }
 
 function BackupSection({ credential, onImported }: { credential: Credential; onImported: () => Promise<void> }) {
-  const [open, setOpen] = useState<'export' | 'import' | null>(null);
+  const [open, setOpen] = useState<'export' | 'import' | 'backups' | null>(null);
   const [session, setSession] = useState(0);
   const show = (which: 'export' | 'import') => {
     setSession((n) => n + 1);
@@ -1307,13 +1281,23 @@ function BackupSection({ credential, onImported }: { credential: Credential; onI
         <div className="setting-row">
           <div>
             <div className="setting-label">Import</div>
-            <div className="setting-desc">From a Keys backup, Bitwarden, or a browser’s CSV.</div>
+            <div className="setting-desc">From Keys, 1Password, Bitwarden, LastPass, KeePass, or a browser.</div>
           </div>
           <Button size="sm" variant="outline" icon={<FileUp size={14} />} onClick={() => show('import')}>
             Import
           </Button>
         </div>
+        <div className="setting-row">
+          <div>
+            <div className="setting-label">Automatic backups</div>
+            <div className="setting-desc">Encrypted copies on this computer, to go back to.</div>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => setOpen('backups')}>
+            Show
+          </Button>
+        </div>
       </div>
+      <BackupsDialog open={open === 'backups'} credential={credential} onClose={() => setOpen(null)} onRestored={() => window.dispatchEvent(new Event(LOCK_EVENT))} />
       <Dialog open={open === 'export'} onClose={() => setOpen(null)} title="Export a backup" description="Every export asks for your password or PIN again." bare>
         <ExportForm key={`e${session}`} credential={credential} onDone={() => setOpen(null)} />
       </Dialog>
@@ -1321,7 +1305,7 @@ function BackupSection({ credential, onImported }: { credential: Credential; onI
         open={open === 'import'}
         onClose={() => setOpen(null)}
         title="Import passwords"
-        description="Import a Keys backup, Bitwarden JSON, or a CSV. Bitwarden import supports logins and secure notes, uses the first website, and stores two-factor keys in hidden fields."
+        description="A Keys backup, 1Password (.1pux), Bitwarden (.json), KeePass (.kdbx), or a CSV from LastPass or a browser."
         bare
       >
         <ImportForm key={`i${session}`} onImported={onImported} onDone={() => setOpen(null)} />
@@ -1481,10 +1465,9 @@ function ImportForm({ onImported, onDone }: { onImported: () => Promise<void>; o
     setError(null);
     setBusy(true);
     try {
-      const content = await file.text();
-      const res = await api.importVault(content, password || undefined);
+      const res = await api.importVault(/\.(1pux|kdbx)$/i.test(file.name) ? { data: await fileBase64(file) } : { content: await file.text() }, password || undefined);
       toast(`Imported ${plural(res.imported, 'item')} from ${res.source}` + (res.skipped ? `, skipped ${res.skipped}` : ''));
-      if (res.unsupported) toast(`${plural(res.unsupported, 'Bitwarden item')} left out. Keys imports logins and secure notes from Bitwarden.`, 'error');
+      if (res.unsupported) toast(`${plural(res.unsupported, 'item')} left out: Keys has no place for that kind of item.`, 'error');
       await onImported();
       onDone();
     } catch (err) {
@@ -1527,7 +1510,7 @@ function ImportForm({ onImported, onDone }: { onImported: () => Promise<void>; o
               )}
             </motion.span>
           </AnimatePresence>
-          <input ref={inputRef} type="file" accept=".json,.csv,application/json,text/csv" className="visually-hidden" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
+          <input ref={inputRef} type="file" accept=".json,.csv,.1pux,.kdbx,application/json,text/csv" className="visually-hidden" onChange={(e) => pick(e.target.files?.[0] ?? null)} />
         </label>
         <AnimatePresence initial={false}>
           {needsPassword && (

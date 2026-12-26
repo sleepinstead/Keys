@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { detailSubtitle } from '../../shared/details.ts';
 import type { ComponentType } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Menu as MenuIcon, Search } from 'lucide-react';
@@ -108,12 +109,13 @@ function summarise(e: Entry): EntrySummary {
     id: e.id,
     type: e.type,
     title: e.title,
-    username: e.username,
+    username: detailSubtitle(e.type, e.details) || e.username,
     url: e.url,
     categoryId: e.categoryId,
     favorite: e.favorite,
     icon: e.icon,
     hasPassword: e.password.length > 0,
+    hasTotp: e.totp.length > 0,
     createdAt: e.createdAt,
     updatedAt: e.updatedAt,
   };

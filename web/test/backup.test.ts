@@ -134,18 +134,18 @@ test('native backups preserve distinct records with the same body and keep folde
   }
 });
 
-test('Bitwarden imports two-factor keys into hidden fields and reports unsupported items', async () => {
+test('Bitwarden: a two-factor key Keys can’t read is kept as a hidden field, unknown items are reported', async () => {
   const { vault, store, key } = await fresh();
   try {
     const file = JSON.stringify({ items: [
-      { type: 1, name: 'Example', login: { password: 'fixture password', totp: 'fixture key' } },
-      { type: 3, name: 'Unsupported card' },
+      { type: 1, name: 'Example', login: { password: 'fixture password', totp: 'otpauth://hotp/x?secret=ABC' } },
+      { type: 9, name: 'From the future' },
     ] });
     const result = await importVault(vault, () => key, file);
     assert.equal(result.imported, 1);
     assert.equal(result.unsupported, 1);
     const [{ label, value, hidden }] = vault.listEntries(key)[0]!.customFields as [{ label: string; value: string; hidden: boolean }];
-    assert.deepEqual({ label, value, hidden }, { label: 'Two-factor key', value: 'fixture key', hidden: true });
+    assert.deepEqual({ label, value, hidden }, { label: 'Two-factor key', value: 'otpauth://hotp/x?secret=ABC', hidden: true });
   } finally {
     store.close();
   }

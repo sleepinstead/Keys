@@ -225,8 +225,11 @@ struct EntryList: View {
             { Task { do { try await run(try await Core.get("/entries/\(e.id)")) } catch { app.fail(error) } } }
         }
         var items = [MenuItem("Edit", icon: Glyph("Pencil", 15), action: full { vault.openEditor($0) })]
-        if !e.username.isEmpty { items.append(MenuItem("Copy username", icon: Glyph("AtSign", 15), separator: true) { Task { await app.copy(e.username, "username", secret: false) } }) }
+        let subtitleOnly = !e.type.fields.isEmpty // its username is made up from its fields
+        if !e.username.isEmpty, !subtitleOnly { items.append(MenuItem("Copy username", icon: Glyph("AtSign", 15), separator: true) { Task { await app.copy(e.username, "username", secret: false) } }) }
         if e.hasPassword { items.append(MenuItem("Copy password", icon: Glyph("KeyRound", 15), separator: e.username.isEmpty, action: full { await app.copy($0.password, "password") })) }
+        if e.hasTotp { items.append(MenuItem("Copy two-factor code", icon: Glyph("Timer", 15), action: full { if let c = Totp.code($0.totp) { await app.copy(c.code, "two-factor code") } })) }
+        if e.type == .card { items.append(MenuItem("Copy card number", icon: Glyph("CreditCard", 15), separator: true, action: full { if let n = $0.details["number"], !n.isEmpty { await app.copy(n, "card number") } })) }
         if let url = safeHref(e.url) { items.append(MenuItem("Open website", icon: Glyph("ExternalLink", 15)) { openLink(url) }) }
         items.append(MenuItem(e.favorite ? "Remove from favorites" : "Add to favorites", icon: Glyph(e.favorite ? "StarOff" : "Star", 15), separator: true, action: full { vault.changed(try await vault.toggleFavorite($0.id, to: !$0.favorite)) }))
         items.append(MenuItem("Delete", icon: Glyph("Trash2", 15), danger: true, separator: true) { Task { await vault.delete(e.id, title: e.title) } })

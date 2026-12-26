@@ -8,6 +8,11 @@
 # port 5174, so run one at a time.
 # KEYS_VERSION, KEYS_BUNDLE_ID, KEYS_SIGN_ID (default: ad hoc), KEYS_UPDATE_URL and KEYS_UPDATE_KEY
 # override the defaults.
+#
+# With an Apple Developer account (see README.md):
+#   KEYS_SIGN_ID             "Developer ID Application: …": signs the way notarization needs
+#   KEYS_PROFILE             the app's provisioning profile, needed with the next one
+#   KEYS_AUTOFILL_PROFILE    the AutoFill extension's profile: adds Keys to Safari and other apps
 set -e
 cd "$(dirname "$0")/.."
 version=${KEYS_VERSION:-$(tr -d '[:space:]' < VERSION)}
@@ -53,7 +58,19 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 plutil -lint -s "$app/Contents/Info.plist"
-codesign --force --sign "${KEYS_SIGN_ID:--}" "$app"
+
+# Ad hoc by default. A real identity also gets the hardened runtime and a timestamp, for notarization.
+sign() { if [ "$KEYS_SIGN_ID" ]; then codesign --force --options runtime --timestamp --sign "$KEYS_SIGN_ID" "$@"; else codesign --force --sign - "$@"; fi; }
+if [ "$KEYS_AUTOFILL_PROFILE" ]; then
+  [ "$KEYS_SIGN_ID" ] && [ "$KEYS_PROFILE" ] || { echo "KEYS_AUTOFILL_PROFILE needs KEYS_SIGN_ID and KEYS_PROFILE too"; exit 1; }
+  scripts/autofill.sh "$app" "$id" "$version"
+  cp "$KEYS_PROFILE" "$app/Contents/embedded.provisionprofile"
+  cp "$KEYS_AUTOFILL_PROFILE" "$app/Contents/PlugIns/AutoFill.appex/Contents/embedded.provisionprofile"
+  sign --entitlements build/autofill.entitlements "$app/Contents/PlugIns/AutoFill.appex"
+  sign --entitlements build/app.entitlements "$app"
+else
+  sign "$app"
+fi
 codesign --verify --strict "$app"
 echo "Built $app ($version, $(du -sh "$app" | cut -f1 | tr -d ' '))"
 if [ "$1" = "--open" ]; then open "$app"; fi

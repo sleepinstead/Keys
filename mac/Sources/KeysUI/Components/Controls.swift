@@ -419,13 +419,13 @@ struct Segmented<T: Hashable>: View {
     var label: String
     var options: [(value: T, label: String)]
     var value: T
-    var small = false, block = false
+    var small = false, block = false, tight = false
     var icons: [String]?
     var change: (T) -> Void
     @Environment(\.pal) private var pal
     @Namespace private var space
-    init(_ label: String, _ options: [(value: T, label: String)], value: T, small: Bool = false, block: Bool = false, icons: [String]? = nil, change: @escaping (T) -> Void) {
-        (self.label, self.options, self.value, self.small, self.block, self.icons, self.change) = (label, options, value, small, block, icons, change)
+    init(_ label: String, _ options: [(value: T, label: String)], value: T, small: Bool = false, block: Bool = false, tight: Bool = false, icons: [String]? = nil, change: @escaping (T) -> Void) {
+        (self.label, self.options, self.value, self.small, self.block, self.tight, self.icons, self.change) = (label, options, value, small, block, tight, icons, change)
     }
     var body: some View {
         HStack(spacing: 2) {
@@ -442,7 +442,7 @@ struct Segmented<T: Hashable>: View {
                       }, action: { change(o.value) }) { s in
                     let ink = on ? pal.text : s.hover ? pal.text2 : pal.text3
                     HStack(spacing: 6) { if let icons { Icon(icons[i], 14).foregroundStyle(ink.color) }; Txt(o.label, small ? 12.5 : 13, 550, ink, lines: 1).fixedSize() }
-                        .padding(.horizontal, small ? 10 : 12)
+                        .padding(.horizontal, tight ? 7 : small ? 10 : 12)
                         .frame(maxWidth: block ? .infinity : nil).frame(height: small ? 28 : 32)
                         .background {
                             if on {

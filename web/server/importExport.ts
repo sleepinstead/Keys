@@ -1,9 +1,11 @@
 import { decryptJson, deriveKey, DecryptionError, encryptJson, isValidKdf, newKdfParams } from './crypto.ts';
-import { HttpError, sanitizeEntryInput } from './validate.ts';
+import { cleanFileName, HttpError, sanitizeEntryInput } from './validate.ts';
 import { purgedIds } from './db.ts';
 import type { Vault } from './vault.ts';
 import { CATEGORY_COLORS, ENTRY_TYPES } from '../shared/types.ts';
-import type { CategoryColor, CustomField, EntryInput, EntryType, ExportFormat, ExportResult, ImportResult } from '../shared/types.ts';
+import { from1pux, fromBitwarden, fromKdbx, fromLastPassNote, isKdbx, placeTotp, usableKey } from './importers.ts';
+import { MAX_FILE_BYTES, MAX_FILES } from '../shared/types.ts';
+import type { CategoryColor, CustomField, Passkey, EntryInput, EntryType, ExportFormat, ExportResult, ImportResult } from '../shared/types.ts';
 
 // Kept from the app's original name: it is bound into every encrypted export, so changing it
 // would make older backups unreadable.
@@ -25,6 +27,12 @@ interface PortableEntry {
   /** Index into the file's `icons` (version 2 files): many items share one website icon. */
   iconRef?: number;
   customFields: CustomField[];
+  totp?: string;
+  urls?: string[];
+  details?: Record<string, string>;
+  passkeys?: Passkey[];
+  /** Attached files, base64. */
+  files?: { name: string; data: string }[];
   createdAt?: number;
   passwordUpdatedAt?: number;
   history?: { password: string; changedAt: number }[];
@@ -70,7 +78,7 @@ function iconOf(raw: PortableEntry, icons: unknown): unknown {
   return raw.icon;
 }
 
-function snapshot(vault: Vault, key: Buffer, types: readonly EntryType[] = ENTRY_TYPES): PortableVault {
+function snapshot(vault: Vault, key: Buffer, types: readonly EntryType[] = ENTRY_TYPES, withFiles = true): PortableVault {
   const categories = vault.listCategories(key);
   const names = new Map(categories.map((c) => [c.id, c.name]));
   return {
@@ -89,6 +97,16 @@ function snapshot(vault: Vault, key: Buffer, types: readonly EntryType[] = ENTRY
       favorite: e.favorite,
       icon: e.icon,
       customFields: e.customFields,
+      totp: e.totp,
+      urls: e.urls,
+      details: e.details,
+      passkeys: e.passkeys,
+      files: withFiles
+        ? e.attachments.flatMap((a) => {
+            if (!vault.store.getFile(a.id)) return []; // still syncing from another computer
+            return [{ name: a.name, data: vault.readFile(key, e.id, a.id).data.toString('base64') }];
+          })
+        : [],
       createdAt: e.createdAt,
       passwordUpdatedAt: e.passwordUpdatedAt,
       history: e.history,
@@ -146,7 +164,8 @@ export function parseCsv(text: string): string[][] {
  * which spreadsheets hide and Keys strips again on import.
  */
 const FORMULA_START = /^[=+\-@\t\r]/;
-const KEYS_CSV_HEADER = ['type', 'title', 'username', 'password', 'url', 'notes', 'codes', 'category', 'favorite'];
+const OLD_CSV_HEADER = ['type', 'title', 'username', 'password', 'url', 'notes', 'codes', 'category', 'favorite'];
+const KEYS_CSV_HEADER = [...OLD_CSV_HEADER, 'totp', 'websites', 'details'];
 
 function csvCell(value: string): string {
   // A value already starting with an apostrophe gets one too, so stripping one on import gives it back exactly.
@@ -158,7 +177,7 @@ export function toCsv(rows: string[][]): string {
   return rows.map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 }
 
-const COLUMN_ALIASES: Record<keyof Omit<PortableEntry, 'id' | 'icon' | 'iconRef' | 'customFields' | 'createdAt' | 'passwordUpdatedAt' | 'history'>, string[]> = {
+const COLUMN_ALIASES: Record<keyof Omit<PortableEntry, 'id' | 'icon' | 'iconRef' | 'customFields' | 'passkeys' | 'files' | 'createdAt' | 'passwordUpdatedAt' | 'history'>, string[]> = {
   type: ['type'],
   title: ['title', 'name', 'account', 'site name', 'item name'],
   url: ['url', 'login_uri', 'website', 'uri', 'web site', 'login url', 'site'],
@@ -168,6 +187,9 @@ const COLUMN_ALIASES: Record<keyof Omit<PortableEntry, 'id' | 'icon' | 'iconRef'
   codes: ['codes', 'recovery codes'],
   category: ['category', 'folder', 'grouping', 'group'],
   favorite: ['favorite', 'fav', 'favourite'],
+  totp: ['totp', 'login_totp', 'otpauth', 'otp', 'one-time password', 'two-factor key'],
+  urls: ['websites'],
+  details: ['details'],
 };
 
 function hostTitle(url: string): string {
@@ -183,7 +205,7 @@ function fromCsv(text: string): PortableEntry[] {
   if (rows.length < 2) throw new HttpError(400, 'CSV has no data rows');
   const header = rows[0]!.map((h) => h.trim().toLowerCase());
   // Only Keys' own exports carry the apostrophe guard; other apps' values are taken as they are.
-  const ours = header.join(',') === KEYS_CSV_HEADER.join(',');
+  const ours = [KEYS_CSV_HEADER, OLD_CSV_HEADER].some((h) => h.join(',') === header.join(','));
   const col = (field: keyof typeof COLUMN_ALIASES) => header.findIndex((h) => COLUMN_ALIASES[field].includes(h));
   const idx = Object.fromEntries(Object.keys(COLUMN_ALIASES).map((f) => [f, col(f as keyof typeof COLUMN_ALIASES)]));
   if (idx.password! < 0 && idx.notes! < 0) {
@@ -201,6 +223,13 @@ function fromCsv(text: string): PortableEntry[] {
         ? 'note'
         : 'login';
     const url = get('url');
+    if (url === 'http://sn') return { ...fromLastPassNote(get('title'), get('notes')), category: get('category').trim() || null, favorite: get('favorite') === '1' };
+    let details: Record<string, string> = {};
+    try {
+      if (ours && get('details')) details = JSON.parse(get('details')) as Record<string, string>;
+    } catch {
+      /* edited by hand: left out */
+    }
     return {
       type,
       title: get('title').trim() || hostTitle(url) || 'Imported item',
@@ -212,50 +241,11 @@ function fromCsv(text: string): PortableEntry[] {
       category: get('category').trim() || null,
       favorite: ['1', 'true', 'yes', 'y'].includes(get('favorite').trim().toLowerCase()),
       customFields: [],
+      totp: get('totp'),
+      urls: ours ? get('urls').split('\n').filter(Boolean) : [],
+      details,
     };
   });
-}
-
-// ----------------------------------------------------------- Bitwarden
-
-interface BitwardenExport {
-  folders?: { id: string; name: string }[];
-  items?: {
-    type: number;
-    name?: string;
-    notes?: string | null;
-    favorite?: boolean;
-    folderId?: string | null;
-    login?: { username?: string | null; password?: string | null; totp?: string | null; uris?: { uri?: string | null }[] | null };
-    fields?: { name?: string | null; value?: string | null; type?: number }[] | null;
-  }[];
-}
-
-function fromBitwarden(data: BitwardenExport): PortableEntry[] {
-  if (data.folders != null && !Array.isArray(data.folders)) throw new HttpError(400, 'Invalid Bitwarden format: expected a folder list');
-  const folders = new Map((data.folders ?? []).filter((f) => f && typeof f.id === 'string' && typeof f.name === 'string').map((f) => [f.id, f.name]));
-  return (data.items ?? [])
-    .filter((i) => i && (i.type === 1 || i.type === 2))
-    .map((i) => ({
-      type: i.type === 2 ? 'note' : 'login',
-      title: i.name || 'Imported item',
-      username: i.login?.username ?? '',
-      password: i.login?.password ?? '',
-      url: i.login?.uris?.[0]?.uri ?? '',
-      notes: i.notes ?? '',
-      codes: '',
-      category: (i.folderId && folders.get(i.folderId)) || null,
-      favorite: Boolean(i.favorite),
-      customFields: [
-        ...(typeof i.login?.totp === 'string' && i.login.totp ? [{ id: '', label: 'Two-factor key', value: i.login.totp, hidden: true }] : []),
-        ...(Array.isArray(i.fields) ? i.fields : []).filter((f) => f && typeof f === 'object').map((f) => ({
-          id: '',
-          label: f.name ?? '',
-          value: f.value ?? '',
-          hidden: f.type === 1,
-        })),
-      ],
-    }));
 }
 
 // --------------------------------------------------------------- export
@@ -267,7 +257,7 @@ export async function exportVault(
   exportPassword?: string,
   types: readonly EntryType[] = ENTRY_TYPES,
 ): Promise<ExportResult> {
-  const data = snapshot(vault, key, types);
+  const data = snapshot(vault, key, types, format !== 'csv');
   if (!data.entries.length) throw new HttpError(400, 'There are no items of those kinds to export');
   const packed = format === 'csv' ? data : shareIcons(data);
   // A partial export says what's in it: keys-2026-11-18-login-apiKey.csv
@@ -304,6 +294,9 @@ export async function exportVault(
       e.codes,
       e.category ?? '',
       e.favorite ? '1' : '0',
+      e.totp ?? '',
+      (e.urls ?? []).join('\n'),
+      Object.keys(e.details ?? {}).length ? JSON.stringify(e.details) : '',
     ]);
     return { filename: `keys-${stamp}-UNENCRYPTED.csv`, mime: 'text/csv', content: toCsv([header, ...rows]) };
   }
@@ -313,7 +306,18 @@ export async function exportVault(
 
 // --------------------------------------------------------------- import
 
-async function parseImport(content: string, password?: string): Promise<{ source: string; data: PortableVault; native?: boolean; unsupported?: number }> {
+async function parseImport(content: string | Buffer, password?: string): Promise<{ source: string; data: PortableVault; native?: boolean; unsupported?: number }> {
+  if (typeof content !== 'string') {
+    if (isKdbx(content)) {
+      if (!password) throw new HttpError(400, 'This KeePass file is encrypted; enter its password', 'NEEDS_PASSWORD');
+      return { source: 'KeePass', data: { categories: [], entries: await fromKdbx(content, password) } };
+    }
+    if (content.subarray(0, 4).toString('latin1') === 'PK\u0003\u0004') {
+      const { entries, unsupported } = from1pux(content);
+      return { source: '1Password', data: { categories: [], entries }, unsupported };
+    }
+    throw new HttpError(400, 'Keys can’t read this kind of file');
+  }
   const trimmed = content.trim();
   if (!trimmed) throw new HttpError(400, 'File is empty');
   if (!trimmed.startsWith('{')) {
@@ -345,17 +349,38 @@ async function parseImport(content: string, password?: string): Promise<{ source
   }
   if (json.encrypted === true) throw new HttpError(400, 'Encrypted Bitwarden exports are not supported; export as unencrypted JSON');
   if (Array.isArray(json.items)) {
-    const entries = fromBitwarden(json as BitwardenExport);
+    const entries = fromBitwarden(json);
     return { source: 'Bitwarden JSON', data: { categories: [], entries }, unsupported: json.items.length - entries.length };
   }
   throw new HttpError(400, 'Unrecognised JSON format');
+}
+
+function passkeysOf(raw: unknown): Passkey[] {
+  if (!Array.isArray(raw)) return [];
+  const short = (v: unknown, max = 512) => (typeof v === 'string' ? v.slice(0, max) : '');
+  return raw.slice(0, 20).flatMap((p: Partial<Passkey> | null) => {
+    if (!p || !short(p.credentialId, 2048) || !short(p.rpId) || typeof p.privateKey !== 'string' || !usableKey(p.privateKey)) return [];
+    return [{
+      credentialId: short(p.credentialId, 2048), rpId: short(p.rpId), userHandle: short(p.userHandle), userName: short(p.userName), userDisplayName: short(p.userDisplayName),
+      privateKey: p.privateKey, createdAt: Number.isFinite(p.createdAt) ? p.createdAt! : Date.now(),
+    }];
+  });
+}
+
+function filesOf(raw: unknown): { name: string; data: Buffer }[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, MAX_FILES).flatMap((f: { name?: unknown; data?: unknown } | null) => {
+    if (typeof f?.data !== 'string') return [];
+    const data = Buffer.from(f.data, 'base64');
+    return data.length <= MAX_FILE_BYTES ? [{ name: cleanFileName(f.name), data }] : [];
+  });
 }
 
 /** `getKey` is called after parsing (which may await key derivation) so a session that locked meanwhile is caught. */
 export async function importVault(
   vault: Vault,
   getKey: () => Buffer,
-  content: string,
+  content: string | Buffer,
   password?: string,
 ): Promise<ImportResult> {
   const { source, data, native, unsupported } = await parseImport(content, password);
@@ -367,7 +392,7 @@ export async function importVault(
 
   const fingerprint = (e: EntryInput, history: PortableEntry['history'] = []) => JSON.stringify([
     e.type, e.title.trim(), e.username.trim(), e.password, e.url.trim(), e.notes, e.codes,
-    e.customFields.map(({ label, value, hidden }) => [label, value, hidden]),
+    e.customFields.map(({ label, value, hidden }) => [label, value, hidden]), e.totp, e.urls, e.details,
     ...(native ? [e.categoryId, e.favorite, e.icon, history.map((h) => [h.password, h.changedAt])] : []),
   ]);
 
@@ -400,6 +425,7 @@ export async function importVault(
     for (const raw of data.entries) {
       let input;
       try {
+        placeTotp(raw);
         input = sanitizeEntryInput({ ...raw, icon: iconOf(raw, data.icons), categoryId: null });
       } catch {
         skipped++;
@@ -431,6 +457,8 @@ export async function importVault(
         createdAt: Number.isFinite(raw.createdAt) ? raw.createdAt : undefined,
         passwordUpdatedAt: Number.isFinite(raw.passwordUpdatedAt) ? raw.passwordUpdatedAt : undefined,
         history,
+        passkeys: passkeysOf(raw.passkeys),
+        files: filesOf(raw.files),
       });
       if (!native) existing.set(signature, 1);
       imported++;

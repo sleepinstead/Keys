@@ -81,7 +81,10 @@ struct EntryDetail: View {
             }
             .padding(.leading, narrow ? 8 : 16).padding(.trailing, narrow ? 8 : 14)
             .frame(height: 55).padding(.bottom, 1).lineBelow(pal.border)
-            DetailScroll(entry: e, rating: rating, history: $history) { clearHistory(e) }
+            DetailScroll(entry: e, rating: rating, history: $history, clearHistory: { clearHistory(e) }) { next in
+                vault.changed(next)
+                if id == next.id { entry = next }
+            }
                 .id(e.id)
                 .transition(Motion.reduced ? .identity : .asymmetric(insertion: .offset(y: 4).combined(with: .opacity).animation(Motion.ease(0.18)), removal: .identity))
         }
@@ -103,6 +106,7 @@ private struct DetailScroll: View {
     var rating: Strength?
     @Binding var history: Bool
     var clearHistory: () -> Void
+    var changed: (Entry) -> Void
     @Environment(VaultModel.self) private var vault
     @Environment(AppModel.self) private var app
     @Environment(\.pal) private var pal
@@ -150,21 +154,36 @@ private struct DetailScroll: View {
             if let b = e.breach, b.count > 0 {
                 Notice(tone: .bad, icon: "TriangleAlert", bold: "This password appears in data breaches.", text: " It’s been seen \(b.count.formatted()) times in leaked password lists. Change it on the site, then update it here.").padding(.bottom, 16)
             }
-            if !e.customFields.isEmpty || e.type != .note && !(e.username.isEmpty && e.password.isEmpty && e.url.isEmpty && codes.isEmpty) {
+            let details = e.type.fields.filter { !(e.details[$0.id] ?? "").isEmpty }
+            if !e.customFields.isEmpty || !details.isEmpty || e.type.hasSite && !(e.username.isEmpty && e.password.isEmpty && e.url.isEmpty && e.totp.isEmpty && codes.isEmpty) {
                 Group_ {
-                    if e.type != .note, !e.username.isEmpty { PlainRow(label: e.type.usernameLabel, value: e.username, what: e.type.usernameLabel.lowercased()) }
+                    ForEach(details) { f in
+                        let v = e.details[f.id] ?? ""
+                        if f.secret { SecretRow(label: f.label, value: v, what: f.what) { EmptyView() } } else { PlainRow(label: f.label, value: v, what: f.what) }
+                    }
+                    if e.type.hasSite, !e.username.isEmpty { PlainRow(label: e.type.usernameLabel, value: e.username, what: e.type.usernameLabel.lowercased()) }
                     if hasSecret, !e.password.isEmpty {
                         SecretRow(label: e.type.passwordLabel, value: e.password, what: e.type.passwordLabel.lowercased()) {
                             if e.type == .login, let r = rating { TipBadge(text: StrengthWords.words[r.score], tone: StrengthWords.color(StrengthWords.tone(r.score)), tip: "Takes \(r.crackTime) to crack") }
                         }
                     }
+                    if e.type == .login, !e.totp.isEmpty { TotpRow(key: e.totp) }
                     if e.type == .recovery, !codes.isEmpty { CodesRow(codes: codes) }
-                    if e.type != .note, !e.url.isEmpty {
+                    if e.type.hasSite, !e.url.isEmpty {
                         DetailRow(label: e.type.urlLabel) {
                             if let href { LinkText(host) { openLink(href) } } else { Txt(e.url, 14.5).textSelection(.enabled) }
                         } actions: {
                             CopyBtn("Copy \(e.type.urlLabel.lowercased())") { await app.copy(e.url, e.type.urlLabel.lowercased(), secret: false) }
                             if let href { IconBtn("Open \(host)", Glyph("ExternalLink")) { openLink(href) } }
+                        }
+                    }
+                    if e.type.hasSite {
+                        ForEach(Array(e.urls.enumerated()), id: \.offset) { _, u in
+                            DetailRow(label: e.type.urlLabel) {
+                                if let to = safeHref(u) { LinkText(hostname(u)) { openLink(to) } } else { Txt(u, 14.5).textSelection(.enabled) }
+                            } actions: {
+                                CopyBtn("Copy \(e.type.urlLabel.lowercased())") { await app.copy(u, e.type.urlLabel.lowercased(), secret: false) }
+                            }
                         }
                     }
                     ForEach(e.customFields) { f in
@@ -184,6 +203,18 @@ private struct DetailScroll: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
+            if !e.passkeys.isEmpty {
+                Group_ {
+                    ForEach(e.passkeys) { p in
+                        DetailRow(label: "Passkey · \(formatDate(p.createdAt))") {
+                            Txt([p.userName.isEmpty ? p.userDisplayName : p.userName, p.rpId].filter { !$0.isEmpty }.joined(separator: " · "), 14.5).textSelection(.enabled)
+                        } actions: {
+                            IconBtn("Delete passkey for \(p.rpId)", Glyph("Trash2")) { removePasskey(p) }
+                        }
+                    }
+                }
+            }
+            FilesGroup(entry: e, changed: changed)
             if !e.history.isEmpty {
                 Group_ {
                     VStack(spacing: 0) {
@@ -214,12 +245,20 @@ private struct DetailScroll: View {
         }
     }
 
+    private func removePasskey(_ p: Passkey) {
+        Task {
+            guard await app.confirm("Delete the passkey for \(p.rpId)?", "You won’t be able to sign in with it any more. Remove it from the website too.", "Delete passkey", danger: true) else { return }
+            do { changed(try await Core.send("DELETE", "/entries/\(entry.id)/passkeys/\(p.credentialId)")) } catch { app.fail(error) }
+        }
+    }
+
     @ViewBuilder private func side(_ e: Entry) -> some View {
         let href = safeHref(e.url)
-        if hasSecret && !(e.username.isEmpty && e.password.isEmpty) || href != nil {
+        let number = e.type == .card ? e.details["number"] ?? "" : ""
+        if hasSecret && !(e.username.isEmpty && e.password.isEmpty && e.totp.isEmpty) || !number.isEmpty || href != nil {
             SideCard("Quick actions") {
                 VStack(spacing: 6) {
-                    if !e.username.isEmpty, e.type != .note {
+                    if !e.username.isEmpty, e.type.hasSite {
                         let what = e.type.usernameLabel.lowercased()
                         QuickAction(title: "Copy \(what)", icon: "Copy") { await app.copy(e.username, what, secret: false) }
                     }
@@ -227,6 +266,10 @@ private struct DetailScroll: View {
                         let what = e.type.passwordLabel.lowercased()
                         QuickAction(title: "Copy \(what)", icon: "KeyRound") { await app.copy(e.password, what) }
                     }
+                    if e.type == .login, !e.totp.isEmpty {
+                        QuickAction(title: "Copy two-factor code", icon: "Timer") { if let c = Totp.code(e.totp) { await app.copy(c.code, "two-factor code") } else { false } }
+                    }
+                    if !number.isEmpty { QuickAction(title: "Copy card number", icon: "CreditCard") { await app.copy(number, "card number") } }
                     if let href { QuickAction(title: "Open \(hostname(e.url))", icon: "ExternalLink") { openLink(href); return false } }
                 }
             }
@@ -408,6 +451,95 @@ private struct PlainRow: View {
     @Environment(AppModel.self) private var app
     var body: some View {
         DetailRow(label: label) { Txt(value.isEmpty ? " " : value, 14.5).textSelection(.enabled) } actions: { CopyBtn("Copy \(what)") { await app.copy(value, what, secret: false) } }
+    }
+}
+
+/// The live two-factor code, with a ring that empties as it runs out.
+private struct TotpRow: View {
+    var key: String
+    @Environment(AppModel.self) private var app
+    @Environment(\.pal) private var pal
+    var body: some View {
+        if Totp.code(key) == nil {
+            DetailRow(label: "Two-factor code") { Txt("This key can’t be read. Edit the item and paste it again.", 14.5) } actions: { EmptyView() }
+        } else {
+            DetailRow(label: "Two-factor code") {
+                TimelineView(.periodic(from: .now, by: 0.25)) { t in
+                    let ms = t.date.timeIntervalSince1970 * 1000, now = Totp.code(key, at: ms), period = now?.period ?? 30, code = now?.code ?? ""
+                    let left = period - (ms / 1000).truncatingRemainder(dividingBy: period), low = left <= 5, half = (code.count + 1) / 2
+                    HStack(spacing: 12) {
+                        Txt(code.count > 5 ? "\(code.prefix(half)) \(code.dropFirst(half))" : code, 17, 400, pal.text, ls: 0.04, mono: true, lines: 1).textSelection(.enabled)
+                        HStack(spacing: 5) {
+                            ZStack {
+                                Circle().stroke(pal.border.color, lineWidth: 2)
+                                Circle().trim(from: 0, to: left / period).stroke((low ? pal.dangerText : pal.text3).color, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                                    .animation(Motion.reduced ? nil : .linear(duration: 0.25), value: left)
+                            }
+                            .frame(width: 12, height: 12).frame(width: 16, height: 16)
+                            Txt("\(Int(left.rounded(.up)))s", 12.5, 400, low ? pal.dangerText : pal.text3, tabular: true, lines: 1)
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            } actions: {
+                CopyBtn("Copy two-factor code") { if let c = Totp.code(key) { await app.copy(c.code, "two-factor code") } else { false } }
+            }
+        }
+    }
+}
+
+/// Files kept with the item: add, save to disk, remove.
+private struct FilesGroup: View {
+    var entry: Entry
+    var changed: (Entry) -> Void
+    @State private var busy = false
+    @Environment(AppModel.self) private var app
+    @Environment(\.pal) private var pal
+    var body: some View {
+        Group_ {
+            ForEach(entry.attachments) { f in
+                DetailRow(label: formatSize(f.size)) { Txt(f.name, 14.5).textSelection(.enabled) } actions: {
+                    IconBtn("Save \(f.name)", Glyph("Download"), disabled: busy) { save(f) }
+                    IconBtn("Delete \(f.name)", Glyph("Trash2"), disabled: busy) { remove(f) }
+                }
+            }
+            if entry.attachments.count < maxFiles {
+                Press(label: "Attach a file", disabled: busy, radius: 0, action: add) { s in
+                    HStack(spacing: 10) { if busy { Spinner(size: 15) } else { Icon("Paperclip", 15) }; Txt("Attach a file", 13.5, 500, s.hover ? pal.text : pal.text3) }.foregroundStyle((s.hover ? pal.text : pal.text3).color)
+                        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).background((s.hover ? pal.subtle : .clear).color).animation(Motion.quick, value: s.hover)
+                }
+            }
+        }
+    }
+    private struct Contents: Decodable { var name: String, data: String }
+    private func run(_ work: @escaping () async throws -> Void) {
+        busy = true
+        Task { do { try await work() } catch { app.fail(error) }; busy = false }
+    }
+    private func add() {
+        Task {
+            guard let u = await Files.open([.item]) else { return }
+            let name = u.lastPathComponent
+            run {
+                let data = try await Task.detached { try Data(contentsOf: u, options: .mappedIfSafe) }.value
+                if data.count > maxFileBytes { throw APIError(message: "Files can be up to 10 MB", status: 0) }
+                changed(try await Core.send("POST", "/entries/\(entry.id)/files", ["name": name, "data": data.base64EncodedString()]))
+                app.toast("Attached \(name)")
+            }
+        }
+    }
+    private func save(_ f: Attachment) {
+        run {
+            let c: Contents = try await Core.get("/entries/\(entry.id)/files/\(f.id)")
+            guard let data = Data(base64Encoded: c.data) else { throw APIError(message: "That file couldn’t be read", status: 0) }
+            _ = try await Files.save(f.name, data)
+        }
+    }
+    private func remove(_ f: Attachment) {
+        Task {
+            guard await app.confirm("Delete \(f.name)?", "The file is removed from this item. This can’t be undone.", "Delete file", danger: true) else { return }
+            run { changed(try await Core.send("DELETE", "/entries/\(entry.id)/files/\(f.id)")) }
+        }
     }
 }
 

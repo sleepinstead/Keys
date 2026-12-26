@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { ArrowLeft, Check, ChevronDown, Copy, ExternalLink, Eye, EyeOff, KeyRound, Pencil, Star, Trash2, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, Copy, CreditCard, Download, ExternalLink, Eye, EyeOff, KeyRound, Paperclip, Pencil, Star, Timer, Trash2, TriangleAlert } from 'lucide-react';
 import { api, errorMessage } from '../api.ts';
 import { undoDelete, useConfirm, useCopy, useSettings, useToast } from '../context.tsx';
 import { collapse, quick } from '../motion.ts';
-import type { Category, Entry, StrengthResult } from '../../shared/types.ts';
-import { FIELD_LABELS, formatDate, hostname, safeHref, timeAgo, TYPE_LABELS } from '../util.ts';
+import { detailFields } from '../../shared/details.ts';
+import { MAX_FILE_BYTES, MAX_FILES } from '../../shared/types.ts';
+import { codeFor, parseTotp, totpCode } from '../../shared/totp.ts';
+import type { Attachment, Category, Entry, StrengthResult } from '../../shared/types.ts';
+import { downloadFile, FIELD_LABELS, fileBase64, formatDate, formatSize, hostname, safeHref, timeAgo, TYPE_LABELS } from '../util.ts';
 import { Button, CopyButton, FolderIcon, IconButton, Monogram, SecretText, STRENGTH_TONE, STRENGTH_WORDS, Spinner, Tooltip } from './ui.tsx';
 
 const MASK = '••••••••••••';
@@ -54,6 +57,115 @@ function PlainRow({ label, value, what }: { label: string; value: string; what: 
     <Row label={label} actions={<CopyButton label={`Copy ${what}`} onCopy={() => copy(value, what, false)} />}>
       {value}
     </Row>
+  );
+}
+
+/** The live two-factor code, with a ring that empties as it runs out. */
+function TotpRow({ value }: { value: string }) {
+  const copy = useCopy();
+  const spec = useMemo(() => parseTotp(value), [value]);
+  const [now, setNow] = useState(Date.now());
+  const [code, setCode] = useState('');
+  const step = spec ? Math.floor(now / 1000 / spec.period) : 0;
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 250);
+    return () => window.clearInterval(t);
+  }, []);
+  useEffect(() => {
+    let live = true;
+    if (spec) void totpCode(spec, step * spec.period * 1000).then((c) => live && setCode(c));
+    return () => {
+      live = false;
+    };
+  }, [spec, step]);
+  if (!spec) return <Row label="Two-factor code">This key can’t be read. Edit the item and paste it again.</Row>;
+  const left = spec.period - (now / 1000 - step * spec.period);
+  const half = Math.ceil(code.length / 2);
+  return (
+    <Row label="Two-factor code" actions={<CopyButton label="Copy two-factor code" onCopy={async () => copy(await totpCode(spec), 'two-factor code')} />}>
+      <span className="totp">
+        <span className="secret totp-code">{code.length > 5 ? `${code.slice(0, half)} ${code.slice(half)}` : code}</span>
+        <span className="totp-left" data-low={left <= 5 || undefined}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <circle className="totp-track" cx="8" cy="8" r="6" pathLength="1" />
+            <circle className="totp-ring" cx="8" cy="8" r="6" pathLength="1" strokeDasharray="1" strokeDashoffset={1 - left / spec.period} />
+          </svg>
+          {Math.ceil(left)}s
+        </span>
+      </span>
+    </Row>
+  );
+}
+
+/** Files kept with the item: add, save to disk, remove. */
+function Files({ entry, onChanged }: { entry: Entry; onChanged: (e: Entry) => void }) {
+  const [busy, setBusy] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
+  const toast = useToast();
+  const confirm = useConfirm();
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await work();
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = (file: File) => {
+    if (file.size > MAX_FILE_BYTES) return toast('Files can be up to 10 MB', 'error');
+    void run(async () => {
+      onChanged(await api.addFile(entry.id, file.name, await fileBase64(file)));
+      toast(`Attached ${file.name}`);
+    });
+  };
+  const save = (f: Attachment) =>
+    void run(async () => {
+      const { data } = await api.readFile(entry.id, f.id);
+      downloadFile(f.name, 'application/octet-stream', Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    });
+  const remove = async (f: Attachment) => {
+    if (!(await confirm({ title: `Delete ${f.name}?`, body: 'The file is removed from this item. This can’t be undone.', confirmLabel: 'Delete file', danger: true }))) return;
+    void run(async () => onChanged(await api.removeFile(entry.id, f.id)));
+  };
+  return (
+    <div className="group">
+      {entry.attachments.map((f) => (
+        <Row
+          key={f.id}
+          label={formatSize(f.size)}
+          actions={
+            <>
+              <IconButton label={`Save ${f.name}`} disabled={busy} onClick={() => save(f)}>
+                <Download size={16} />
+              </IconButton>
+              <IconButton label={`Delete ${f.name}`} disabled={busy} onClick={() => void remove(f)}>
+                <Trash2 size={16} />
+              </IconButton>
+            </>
+          }
+        >
+          {f.name}
+        </Row>
+      ))}
+      {entry.attachments.length < MAX_FILES && (
+        <button type="button" className="cat-add-btn" disabled={busy} onClick={() => input.current?.click()}>
+          {busy ? <Spinner size={15} /> : <Paperclip size={15} />}
+          <span>Attach a file</span>
+        </button>
+      )}
+      <input
+        ref={input}
+        type="file"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file) add(file);
+        }}
+      />
+    </div>
   );
 }
 
@@ -157,6 +269,8 @@ export function EntryDetail({
   const category = categories.find((c) => c.id === entry.categoryId);
   const href = safeHref(entry.url);
   const codes = entry.codes.split(/\r?\n/).map((c) => c.trim()).filter(Boolean);
+  const fields = detailFields(entry.type).filter((f) => entry.details[f.key]);
+  const hasSite = entry.type !== 'note' && entry.type !== 'card' && entry.type !== 'identity';
   const breached = entry.breach && entry.breach.count > 0;
 
   async function toggleFavorite() {
@@ -179,6 +293,27 @@ export function EntryDetail({
       await api.deleteEntry(entry.id);
       toast(`Moved ${entry.title} to Recently deleted`, 'info', undoDelete([entry.id], toast));
       onDeleted(entry.id);
+    } catch (err) {
+      toast(errorMessage(err), 'error');
+    }
+  }
+
+  const changed = (updated: Entry) => {
+    onChanged(updated);
+    if (current.current === updated.id) setEntry(updated);
+  };
+
+  async function removePasskey(p: Entry['passkeys'][number]) {
+    if (!entry) return;
+    const ok = await confirm({
+      title: `Delete the passkey for ${p.rpId}?`,
+      body: 'You won’t be able to sign in with it any more. Remove it from the website too.',
+      confirmLabel: 'Delete passkey',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      changed(await api.removePasskey(entry.id, p.credentialId));
     } catch (err) {
       toast(errorMessage(err), 'error');
     }
@@ -270,14 +405,22 @@ export function EntryDetail({
           </div>
         )}
 
-        {((entry.type !== 'note' && (entry.username || entry.password || entry.url || codes.length > 0)) || entry.customFields.length > 0) && (
+        {((hasSite && (entry.username || entry.password || entry.url || entry.totp || codes.length > 0)) || fields.length > 0 || entry.customFields.length > 0) && (
           <div className="group">
-            {entry.type !== 'note' && entry.username && <PlainRow label={labels.username} value={entry.username} what={labels.username.toLowerCase()} />}
+            {fields.map((f) =>
+              f.secret ? (
+                <SecretRow key={`${entry.id}:${f.key}`} label={f.label} value={entry.details[f.key]!} what={f.label === 'PIN' ? 'PIN' : f.label.toLowerCase()} />
+              ) : (
+                <PlainRow key={f.key} label={f.label} value={entry.details[f.key]!} what={f.label.toLowerCase()} />
+              ),
+            )}
+            {hasSite && entry.username && <PlainRow label={labels.username} value={entry.username} what={labels.username.toLowerCase()} />}
             {(entry.type === 'login' || entry.type === 'apiKey') && entry.password && (
               <SecretRow key={entry.id} label={labels.password} value={entry.password} what={labels.password.toLowerCase()} extra={entry.type === 'login' ? strengthChip : undefined} />
             )}
+            {entry.type === 'login' && entry.totp && <TotpRow value={entry.totp} />}
             {entry.type === 'recovery' && codes.length > 0 && <CodesRow key={entry.id} codes={codes} />}
-            {entry.type !== 'note' && entry.url && (
+            {hasSite && entry.url && (
               <Row
                 label={labels.url}
                 actions={
@@ -302,6 +445,25 @@ export function EntryDetail({
                 )}
               </Row>
             )}
+            {hasSite &&
+              entry.urls.map((u, i) => {
+                const to = safeHref(u);
+                return (
+                  <Row
+                    key={`${u}:${i}`}
+                    label={labels.url}
+                    actions={<CopyButton label={`Copy ${labels.url.toLowerCase()}`} onCopy={() => copy(u, labels.url.toLowerCase(), false)} />}
+                  >
+                    {to ? (
+                      <a className="row-link" href={to} target="_blank" rel="noopener noreferrer">
+                        {hostname(u)}
+                      </a>
+                    ) : (
+                      u
+                    )}
+                  </Row>
+                );
+              })}
             {entry.customFields.map((f) =>
               f.hidden ? (
                 <SecretRow key={`${entry.id}:${f.id}`} label={f.label || 'Field'} value={f.value} what={(f.label || 'field').toLowerCase()} />
@@ -318,6 +480,26 @@ export function EntryDetail({
             <p className="notes-text">{entry.notes}</p>
           </div>
         )}
+
+        {entry.passkeys.length > 0 && (
+          <div className="group">
+            {entry.passkeys.map((p) => (
+              <Row
+                key={p.credentialId}
+                label={`Passkey · ${formatDate(p.createdAt)}`}
+                actions={
+                  <IconButton label={`Delete passkey for ${p.rpId}`} onClick={() => void removePasskey(p)}>
+                    <Trash2 size={16} />
+                  </IconButton>
+                }
+              >
+                {[p.userName || p.userDisplayName, p.rpId].filter(Boolean).join(' · ')}
+              </Row>
+            ))}
+          </div>
+        )}
+
+        <Files key={`files-${entry.id}`} entry={entry} onChanged={changed} />
 
         {entry.history.length > 0 && (
           <div className="group">
@@ -348,11 +530,11 @@ export function EntryDetail({
           </div>
 
           <aside className="detail-side" aria-label="Item details">
-            {(((entry.type === 'login' || entry.type === 'apiKey') && (entry.username || entry.password)) || href) && (
+            {(((entry.type === 'login' || entry.type === 'apiKey') && (entry.username || entry.password || entry.totp)) || entry.details.number || href) && (
               <div className="side-card">
                 <h2 className="side-title">Quick actions</h2>
                 <div className="side-actions">
-                  {entry.username && entry.type !== 'note' && (
+                  {entry.username && hasSite && (
                     <QuickAction icon={<Copy size={14} />} onRun={() => copy(entry.username, labels.username.toLowerCase(), false)}>
                       Copy {labels.username.toLowerCase()}
                     </QuickAction>
@@ -360,6 +542,22 @@ export function EntryDetail({
                   {(entry.type === 'login' || entry.type === 'apiKey') && entry.password && (
                     <QuickAction icon={<KeyRound size={14} />} onRun={() => copy(entry.password, labels.password.toLowerCase())}>
                       Copy {labels.password.toLowerCase()}
+                    </QuickAction>
+                  )}
+                  {entry.type === 'login' && entry.totp && (
+                    <QuickAction
+                      icon={<Timer size={14} />}
+                      onRun={async () => {
+                        const code = await codeFor(entry.totp);
+                        return code ? copy(code, 'two-factor code') : false;
+                      }}
+                    >
+                      Copy two-factor code
+                    </QuickAction>
+                  )}
+                  {entry.type === 'card' && entry.details.number && (
+                    <QuickAction icon={<CreditCard size={14} />} onRun={() => copy(entry.details.number!, 'card number')}>
+                      Copy card number
                     </QuickAction>
                   )}
                   {href && (

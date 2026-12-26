@@ -217,20 +217,74 @@ async function openApp(hash) {
   }
 }
 
-/** Sends a login to a tab's page. The page address comes from the browser, never from the page. */
-async function fillTab(tabId, id) {
-  const tab = await chrome.tabs.get(tabId);
-  if (!tab.url) throw new KeysError('This page can’t be filled.', 'NO_PAGE');
-  const creds = await keys('/fill', { method: 'POST', body: { id, url: tab.url } });
-  const message = { type: 'keys:fill', ...creds, origin: new URL(tab.url).origin };
+/** Sends a message to one frame, adding the filler first if the page was open before the extension was. */
+async function tell(tabId, frameId, message) {
   try {
-    return await chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    return await chrome.tabs.sendMessage(tabId, message, { frameId });
   } catch {
-    // The page was open before the extension was installed: add the filler, then try again.
-    await chrome.scripting.executeScript({ target: { tabId, frameIds: [0] }, files: ['content.js'] });
-    return chrome.tabs.sendMessage(tabId, message, { frameId: 0 });
+    await chrome.scripting.executeScript({ target: { tabId, frameIds: [frameId] }, files: ['content.js'] });
+    return chrome.tabs.sendMessage(tabId, message, { frameId });
   }
 }
+
+/** The page and the websites embedded in it. Addresses come from the browser, never from the page. */
+async function framesOf(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!/^https?:/.test(tab.url ?? '')) throw new KeysError('This page can’t be filled.', 'NO_PAGE');
+  const found = await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, func: () => (window.origin === 'null' ? '' : location.href) }).catch(() => []);
+  return [{ frameId: 0, url: tab.url }, ...found.filter((f) => f.frameId !== 0 && /^https?:/.test(f.result ?? '')).map((f) => ({ frameId: f.frameId, url: f.result }))];
+}
+
+/** Fills a login in the page, or in the embedded sign-in form it belongs to. Keys checks each address. */
+async function fillTab(tabId, id) {
+  let refused = null;
+  for (const { frameId, url } of await framesOf(tabId)) {
+    let creds;
+    try {
+      creds = await keys('/fill', { method: 'POST', body: { id, url } });
+    } catch (e) {
+      if (e.code !== 'WRONG_SITE') throw e;
+      refused ??= e;
+      continue;
+    }
+    refused = null;
+    const res = await tell(tabId, frameId, { type: 'keys:fill', ...creds, origin: new URL(url).origin }).catch(() => null);
+    if (res?.filled) return res;
+  }
+  if (refused) throw refused;
+  return { filled: false };
+}
+
+/** The keyboard shortcut: fills the one login saved for this page, or lets the person pick. */
+async function fillShortcut(tab) {
+  if ((await state()).state !== 'unlocked') return chrome.action.openPopup();
+  for (const { frameId, url } of await framesOf(tab.id)) {
+    const { logins } = await keys(`/logins?url=${encodeURIComponent(url)}`);
+    if (!logins.length) continue;
+    if (logins.length === 1 && (await fillTab(tab.id, logins[0].id)).filled) return;
+    if ((await tell(tab.id, frameId, { type: 'keys:menu', what: 'login' }).catch(() => null))?.shown) return;
+  }
+  return chrome.action.openPopup();
+}
+chrome.commands.onCommand.addListener((command, tab) => {
+  if (command === 'fill-login' && tab?.id !== undefined) void fillShortcut(tab).catch(() => chrome.action.openPopup().catch(() => {}));
+});
+
+const MENU = { login: 'Fill login', wallet: 'Fill card or identity', password: 'Use a new password' };
+chrome.runtime.onInstalled.addListener(async () => {
+  await chrome.contextMenus.removeAll();
+  for (const [id, title] of Object.entries(MENU)) {
+    chrome.contextMenus.create({ id, title, contexts: ['editable'], documentUrlPatterns: ['https://*/*', 'http://*/*'] });
+  }
+});
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  if (!(info.menuItemId in MENU) || tab?.id === undefined) return;
+  void (async () => {
+    // A new password needs nothing from Keys; the others do.
+    if (info.menuItemId !== 'password' && (await state()).state !== 'unlocked') return chrome.action.openPopup();
+    await tell(tab.id, info.frameId ?? 0, { type: 'keys:menu', what: info.menuItemId, clicked: true });
+  })().catch(() => {});
+});
 
 /** Copied passwords are wiped after Keys' own delay (at least 30 seconds, the browser's limit). */
 async function scheduleClipboardClear(seconds, digest) {
@@ -286,7 +340,8 @@ async function pendingFor(tabId, url) {
   }
   // Sign-ins often hand over to another host (accounts.example.com → app.example.com, or another
   // domain entirely). Right after the sign-in, any page in this tab may ask; later, only the same site.
-  if (!sameSite(hostOf(p.url), hostOf(url)) && Date.now() - p.at > 30_000) return null;
+  // (A form embedded in another site's page also belongs to that page.)
+  if (!sameSite(hostOf(p.url), hostOf(url)) && !sameSite(p.within, hostOf(url)) && Date.now() - p.at > 30_000) return null;
   return p;
 }
 
@@ -316,10 +371,25 @@ async function mayOffer(url) {
   return askToSave && !neverSave.includes(hostOf(url));
 }
 
+/** The parts of a page's passkey request that Keys looks at. */
+const passkeyBody = (b) => {
+  const word = (k) => (typeof b?.[k] === 'string' ? b[k].slice(0, 4096) : '');
+  return {
+    rpId: word('rpId'),
+    challenge: word('challenge'),
+    userHandle: word('userHandle'),
+    userName: word('userName'),
+    userDisplayName: word('userDisplayName'),
+    credentials: Array.isArray(b?.credentials) ? b.credentials.filter((c) => typeof c === 'string' && c.length < 2048).slice(0, 200) : [],
+  };
+};
+
 // What pages may ask for. Pages only ever get names and usernames for their own site; a
 // password is sent to the page only after a real click on one of its own logins.
+// `sender.url` is the frame's own address: a form embedded in a page only ever sees its own site's logins.
+const TOP_ONLY = ['keys:page-pending', 'keys:page-save', 'keys:page-dismiss', 'keys:page-passkeys', 'keys:page-passkey-create', 'keys:page-passkey-sign'];
 async function fromPage(msg, sender) {
-  if (sender.frameId !== 0 || !sender.tab?.id || !sender.url) throw new KeysError('Not allowed', 'FORBIDDEN');
+  if (!sender.tab?.id || !sender.url || (sender.frameId !== 0 && TOP_ONLY.includes(msg.type))) throw new KeysError('Not allowed', 'FORBIDDEN');
   // A sandboxed document (opaque origin) at a site's address isn't that site.
   if (sender.origin !== undefined && sender.origin !== new URL(sender.url).origin) throw new KeysError('Not allowed', 'FORBIDDEN');
   switch (msg.type) {
@@ -327,10 +397,29 @@ async function fromPage(msg, sender) {
       const s = await state();
       if (s.state !== 'unlocked') return { state: s.state };
       const { logins } = await keys(`/logins?url=${encodeURIComponent(sender.url)}`);
-      return { state: 'unlocked', logins: logins.map(({ id, title, username, icon }) => ({ id, title, username, icon })) };
+      return { state: 'unlocked', logins: logins.map(({ id, title, username, icon, hasTotp }) => ({ id, title, username, icon, hasTotp })) };
     }
     case 'keys:page-fill':
       return keys('/fill', { method: 'POST', body: { id: String(msg.id), url: sender.url } });
+    case 'keys:page-wallet': {
+      const s = await state();
+      return s.state === 'unlocked' ? { state: s.state, items: (await keys('/wallet')).items } : { state: s.state };
+    }
+    case 'keys:page-wallet-fill':
+      return keys('/wallet/fill', { method: 'POST', body: { id: String(msg.id), url: sender.url } });
+    case 'keys:page-passkeys': {
+      const s = await state();
+      if (s.state !== 'unlocked') return { state: s.state };
+      return { state: s.state, ...(await keys('/passkeys', { method: 'POST', body: { ...passkeyBody(msg.body), url: sender.url } })) };
+    }
+    case 'keys:page-passkey-create':
+      return keys('/passkeys/create', { method: 'POST', body: { ...passkeyBody(msg.body), url: sender.url } });
+    case 'keys:page-passkey-sign':
+      return keys('/passkeys/sign', { method: 'POST', body: { ...passkeyBody(msg.body), url: sender.url } });
+    case 'keys:page-raise':
+      // A sign-in inside an embedded form went through: the page around it shows the question.
+      if (sender.frameId !== 0) await chrome.tabs.sendMessage(sender.tab.id, { type: 'keys:offer' }, { frameId: 0 });
+      return { ok: true };
     case 'keys:open-app':
       await openApp();
       return { ok: true };
@@ -372,7 +461,7 @@ async function fromPage(msg, sender) {
         }
         if (check.status === 'same') return { offer: null };
         const offer = { id: crypto.randomUUID(), status: check.status, title: check.title, username, host: hostOf(sender.url), expiresAt: Date.now() + PENDING_MS };
-        await chrome.storage.session.set({ [`pending:${tabId}`]: { url: sender.url, username, password, at: Date.now(), offer } });
+        await chrome.storage.session.set({ [`pending:${tabId}`]: { url: sender.url, within: hostOf(sender.tab.url), username, password, at: Date.now(), offer } });
         return { offer };
       });
     }
@@ -434,6 +523,14 @@ async function fromPopup(msg) {
       return keys('/lock', { method: 'POST' });
     case 'keys:logins':
       return keys(`/logins?all=1&url=${encodeURIComponent(msg.url ?? '')}`);
+    case 'keys:wallet':
+      return keys('/wallet');
+    case 'keys:wallet-tab': {
+      // The page itself only: an embedded form gets a card when the person picks it there.
+      const [{ url }] = await framesOf(msg.tabId);
+      const item = await keys('/wallet/fill', { method: 'POST', body: { id: String(msg.id), url } });
+      return tell(msg.tabId, 0, { type: 'keys:fill-wallet', item, origin: new URL(url).origin });
+    }
     case 'keys:fill-tab':
       return fillTab(msg.tabId, msg.id);
     case 'keys:secret':

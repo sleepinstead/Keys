@@ -29,6 +29,13 @@ struct LockScreen: View {
 
     @State private var choice = CredentialChoice()
     @State private var storageMode: StorageMode?
+    @State private var recovering = false
+    /// Set while the Touch ID sensor is listening.
+    @State private var touching: TouchID.Wait?
+    /// Touch ID was asked for before it's set up: the password that unlocks now turns it on.
+    @State private var enrolling = false
+    /// With Touch ID on, the password or PIN waits behind a link.
+    @State private var typing = false
     @State private var step = 0
     @State private var quick: PinStatus?
     @State private var usePin: Bool
@@ -49,6 +56,7 @@ struct LockScreen: View {
     @State private var shake: CGFloat = 0
     @State private var strength = StrengthRater()
     @State private var arrived = false
+    @Environment(AppModel.self) private var app
     @Environment(\.pal) private var pal
     @Environment(\.windowSize) private var win
 
@@ -62,6 +70,8 @@ struct LockScreen: View {
     private var creating: Bool { !status.initialized }
     private var pinVault: Int? { status.credential.isPin ? status.credential.length ?? 6 : nil }
     private var kind: String { creating ? choice.type : usePin && quick?.available == true ? "pin" : status.credential.type }
+    private var byTouch: Bool { app.touchOn && !typing && !creating && kind != "none" }
+    private var secretName: String { kind == "pin" ? "PIN" : "password" }
     private var otpLength: Int { creating ? choice.pinLength : pinVault ?? quick?.length ?? 6 }
     private var wait: Int { lockoutUntil.map { max(0, Int((($0 - now) / 1000).rounded(.up))) } ?? 0 }
     private var matches: Bool { !confirm.isEmpty && confirm == password }
@@ -81,6 +91,8 @@ struct LockScreen: View {
     private var turns: Int { kind == "pin" ? (digits.count + digitsAgain.count) * 5 : password.count + confirm.count }
     private var lede: String {
         if kind == "none" { return "Unlock to open your vault." }
+        if enrolling { return "Enter your \(secretName) to set it up." }
+        if byTouch { return "Use Touch ID to unlock." }
         if kind == "pin" { return "Enter your \(otpLength)-digit PIN to unlock." }
         return quick.map { !$0.available } == true ? "Enter your master password. PIN unlock comes back once you’ve used it." : "Enter your master password to unlock."
     }
@@ -105,26 +117,58 @@ struct LockScreen: View {
     private var card: some View {
         LockPage { z in
             VStack(spacing: 0) {
-                Dial(turns: turns, state: dial, size: (win.height <= 760 ? 140 : 176) * z, iconScale: z, zoom: z).padding(.bottom, (win.height <= 760 ? 14 : 20) * z)
+                Dial(turns: turns, state: dial, size: (win.height <= 760 ? 140 : 176) * z, iconScale: z, zoom: z, touch: touching).padding(.bottom, (win.height <= 760 ? 14 : 20) * z)
                 Txt("Keys is locked", 24 * z, 650, lh: 1.2, ls: -0.025, align: .center).accessibilityAddTraits(.isHeader)
                 Txt(lede, 14.5 * z, 400, pal.text3, lh: 1.5, align: .center).frame(maxWidth: Lede.width(z)).padding(.top, 6 * z)
-                form(z).padding(.top, 22 * z)
+                if !byTouch { form(z).padding(.top, 22 * z) }
                 statusLine(z, .center)
                 if status.autoUnlock {
                     TextBtn("Open without a \(status.credential.name)", icon: Glyph("LockOpen", 14 * z, 2 * z), size: 13 * z, disabled: locked || wait > 0) { attempt { try await Core.send("POST", "/unlock/auto") } }
                         .padding(.top, 2 * z + 4 * z).padding(.bottom, 4 * z)
                 }
-                if status.credential.type == "password", quick?.available == true {
+                if app.touchAvailable, !enrolling, kind != "none", !byTouch || touching == nil {
+                    TextBtn("Use Touch ID", icon: Glyph("Fingerprint", 14 * z, 2 * z), size: 13 * z, disabled: locked) {
+                        if app.touchOn { typing = false; error = nil; touch() } else { enrolling = true; usePin = false; focusControl(pinVault != nil ? "pin" : "master") }
+                    }
+                    .padding(.top, 2 * z + 4 * z).padding(.bottom, 4 * z)
+                }
+                if byTouch {
+                    TextBtn("Use \(secretName) instead", icon: Glyph(kind == "pin" ? "Grid3x3" : "KeyRound", 14 * z, 2 * z), size: 13 * z, disabled: locked) {
+                        error = nil
+                        typing = true
+                        DispatchQueue.main.async { focusControl(kind == "pin" ? "pin" : "master") }
+                    }
+                    .padding(.top, 2 * z + 4 * z).padding(.bottom, 4 * z)
+                }
+                if !byTouch, status.credential.type == "password", quick?.available == true {
                     TextBtn(usePin ? "Use master password instead" : "Use PIN instead", icon: Glyph(usePin ? "KeyRound" : "Grid3x3", 14 * z, 2 * z), size: 13 * z, disabled: locked) {
                         error = nil; digits = ""; usePin.toggle()
                     }
                     .padding(.top, 2 * z + 4 * z).padding(.bottom, 4 * z)
                 }
+                if !byTouch, status.recoveryKit, !status.credential.isNone {
+                    TextBtn("Forgot your \(status.credential.isPin ? "PIN" : "password")?", icon: Glyph("LifeBuoy", 14 * z, 2 * z), size: 13 * z, disabled: locked) { recovering = true }
+                        .padding(.top, 2 * z + 4 * z).padding(.bottom, 4 * z)
+                }
             }
             .modifier(Shake(n: shake, stops: [(0, 0), (0.2, -6), (0.4, 6), (0.6, -4), (0.8, 4), (1, 0)]))
-            .opacity(arrived ? 1 : 0).scaleEffect(arrived ? 1 : 0.97).offset(y: arrived ? 0 : 6)
+            .opacity(arrived ? 1 : 0).scaleEffect(arrived || byTouch ? 1 : 0.97).offset(y: arrived ? 0 : 6)
         }
         .onAppear { withAnimation(Motion.smooth) { arrived = true } }
+        // The sensor listens whenever the lock screen is in front: nothing pops up, so there's nothing to ask for.
+        .onChange(of: app.touchOn, initial: true) { _, on in if on { touch() } else { stopTouch() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in touch() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in if (n.object as? NSWindow)?.occlusionState.contains(.visible) == true { touch() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stopTouch() }
+        .onChange(of: recovering) { _, on in if on { stopTouch() } else { touch() } }
+        .onDisappear { stopTouch() }
+        .layer(recovering) { _ in
+            RecoveryDialog(close: { recovering = false }) { next in
+                recovering = false
+                attempt { next }
+                app.toast("Your new master password is set. Make a new emergency kit in Settings.")
+            }
+        }
         .autoFocus()
     }
 
@@ -138,7 +182,7 @@ struct LockScreen: View {
         } else if kind == "pin", !creating {
             DigitField("\(otpLength)-digit PIN", length: otpLength, value: Binding { digits } set: { digits = $0; failed = false; error = nil }, invalid: failed && digits.isEmpty, success: verified,
                        disabled: locked || wait > 0, auto: true, zoom: z, key: "pin") { v in
-                attempt({ try await Core.send("POST", pinVault != nil ? "/unlock" : "/unlock/pin", pinVault != nil ? ["password": v] : ["pin": v]) }) { digits = "" }
+                attempt({ try await unlocking(pinVault != nil ? v : nil, "POST", pinVault != nil ? "/unlock" : "/unlock/pin", pinVault != nil ? ["password": v] : ["pin": v]) }) { digits = "" }
             }
             .id("pin\(otpLength)")
         } else if kind == "pin" {
@@ -198,9 +242,9 @@ struct LockScreen: View {
     }
 
     @ViewBuilder private func statusLine(_ z: CGFloat, _ align: Alignment) -> some View {
-        let quiet = kind == "pin" && wait == 0
+        let quiet = kind == "pin" && wait == 0 && !byTouch
         let (id, text): (String, String) = verified ? ("ok", creating ? "All set" : "Unlocked") : error.map { ("e-" + $0, $0) }
-            ?? (wait > 0 ? ("wait", "Too many attempts. Try again in \(wait)s.") : capsLock && kind == "password" ? ("caps", "Caps Lock is on") : ("", ""))
+            ?? (wait > 0 ? ("wait", "Too many attempts. Try again in \(wait)s.") : capsLock && kind == "password" && !byTouch ? ("caps", "Caps Lock is on") : ("", ""))
         Swap(id, alignment: align) {
             HStack(spacing: 6 * z) {
                 if verified { Icon("Check", 14 * z, stroke: 2.6 * z).foregroundStyle(pal.goodText.color) }
@@ -220,6 +264,7 @@ struct LockScreen: View {
         guard !busy, !verified, wait == 0 else { return }
         error = nil
         busy = true
+        stopTouch()
         Task {
             do {
                 let next = try await run()
@@ -235,6 +280,37 @@ struct LockScreen: View {
         }
     }
 
+    private func unlocking(_ secret: String?, _ method: String, _ path: String, _ body: [String: Any]) async throws -> VaultStatus {
+        let next: VaultStatus = try await Core.send(method, path, body)
+        if enrolling, let secret {
+            do { try await TouchID.turnOn(secret); app.refreshTouch(); app.toast("Touch ID now unlocks Keys") } catch { app.toast(error.localizedDescription) }
+        }
+        return next
+    }
+
+    private func touch() { touch(tries: 3) }
+    private func touch(tries: Int) {
+        guard let id = app.touchID, app.touchOn, TouchID.listening, kind != "none", touching == nil, !locked, !recovering else { return }
+        let wait = TouchID.Wait()
+        touching = wait
+        Task {
+            var next: VaultStatus?
+            do { next = try await TouchID.unlock(id, wait) } catch { self.error = error.localizedDescription }
+            guard touching === wait else { return }
+            if let next {
+                // Apple's own confirmation plays in the dial before the vault appears.
+                error = nil
+                verified = true
+                try? await Task.sleep(for: .milliseconds(1100))
+                return onUnlocked(next)
+            }
+            touching = nil
+            // The system calls it off while anything covers the mark, like the vault still fading out over a fresh lock screen.
+            if tries > 1, error == nil { try? await Task.sleep(for: .milliseconds(400)); touch(tries: tries - 1) }
+        }
+    }
+    private func stopTouch() { touching?.cancel(); touching = nil }
+
     private func fail(_ e: Error) async {
         busy = false
         failed = true
@@ -248,6 +324,7 @@ struct LockScreen: View {
             lockoutUntil = s.lockoutUntil
             quick = s.pin
             if usePin, s.pin?.available != true { usePin = false }
+            if wait == 0 { touch() }
         }
     }
 
@@ -258,7 +335,7 @@ struct LockScreen: View {
             attempt({ try await Core.send("POST", "/setup", ["password": value, "type": type]) }) { digits = ""; digitsAgain = "" }
         } else {
             let value = password
-            attempt({ try await Core.send("POST", "/unlock", ["password": value]) }) { focusControl("master"); DispatchQueue.main.async { FocusCenter.shared.selectAll() } }
+            attempt({ try await unlocking(value, "POST", "/unlock", ["password": value]) }) { focusControl("master"); DispatchQueue.main.async { FocusCenter.shared.selectAll() } }
         }
     }
 

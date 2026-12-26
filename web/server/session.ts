@@ -1,5 +1,8 @@
 import { randomToken, safeEqual } from './crypto.ts';
 
+/** Longer than any pause of a busy server, shorter than a nap worth protecting. */
+const SLEEP_MS = 30_000;
+
 /**
  * Holds the decrypted vault key in memory for exactly one session.
  * The key is zeroed on lock, idle timeout, or process exit; it never touches disk.
@@ -8,6 +11,7 @@ export class SessionManager {
   private key: Buffer | null = null;
   private token: string | null = null;
   private lastActivity = 0;
+  private lastTick = Date.now();
   private readonly idleMs: () => number;
   private readonly timer: NodeJS.Timeout;
   private readonly listeners = new Set<() => void>();
@@ -15,7 +19,7 @@ export class SessionManager {
 
   constructor(idleMs: () => number) {
     this.idleMs = idleMs;
-    this.timer = setInterval(() => this.expireIfIdle(), 1000);
+    this.timer = setInterval(() => this.tick(), 1000);
     this.timer.unref();
   }
 
@@ -81,6 +85,14 @@ export class SessionManager {
 
   onLock(fn: () => void): void {
     this.listeners.add(fn);
+  }
+
+  /** The clock jumping ahead means the computer slept: don't wake up unlocked. */
+  tick(now = Date.now()): void {
+    const slept = now - this.lastTick > SLEEP_MS;
+    this.lastTick = now;
+    if (slept && this.key) this.lock();
+    else this.expireIfIdle();
   }
 
   private expireIfIdle(): void {

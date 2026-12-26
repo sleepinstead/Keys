@@ -48,7 +48,22 @@ const MIGRATIONS: string[] = [
   // Recently deleted: an item stays (encrypted, as before) until it's deleted for good.
   `ALTER TABLE entries ADD COLUMN deleted_at INTEGER;`,
   `ALTER TABLE entries ADD COLUMN revision INTEGER;`,
+  // Attached files, encrypted like items, apart from them so lists and audits don't read them.
+  `CREATE TABLE files (
+     id         TEXT PRIMARY KEY,
+     entry_id   TEXT NOT NULL,
+     blob       BLOB NOT NULL,
+     created_at INTEGER NOT NULL
+   );
+   CREATE INDEX files_entry ON files (entry_id);`,
 ];
+
+export interface FileRow {
+  id: string;
+  entry_id: string;
+  blob: Uint8Array;
+  created_at: number;
+}
 
 export type Table = 'entries' | 'categories';
 const columns = (table: Table) => (table === 'entries' ? 'id, blob, created_at, updated_at, deleted_at, revision' : 'id, blob, created_at, updated_at');
@@ -246,7 +261,7 @@ export class Store {
   /** Removes every item, category, setting and key, then compacts the file so nothing lingers in free pages. */
   wipe(): void {
     this.transaction(() => {
-      for (const table of ['entries', 'categories', 'meta']) this.db.exec(`DELETE FROM ${table}`);
+      for (const table of ['files', 'entries', 'categories', 'meta']) this.db.exec(`DELETE FROM ${table}`);
     });
     // The data is already gone; a failed compaction (disk full, busy) mustn't turn that into an error.
     try {
@@ -364,6 +379,41 @@ export class Store {
   delete(table: Table, id: string): boolean {
     const res = this.write(() => this.db.prepare(`DELETE FROM ${table} WHERE id = ?`).run(id));
     return Number(res.changes) > 0;
+  }
+
+  // ---- attached files
+
+  getFile(id: string): FileRow | null {
+    this.refresh();
+    return (this.db.prepare('SELECT id, entry_id, blob, created_at FROM files WHERE id = ?').get(id) as unknown as FileRow | undefined) ?? null;
+  }
+
+  fileIds(entryId?: string): string[] {
+    this.refresh();
+    const rows = entryId === undefined ? this.db.prepare('SELECT id FROM files').all() : this.db.prepare('SELECT id FROM files WHERE entry_id = ?').all(entryId);
+    return (rows as { id: string }[]).map((r) => r.id);
+  }
+
+  putFile(row: FileRow): void {
+    this.write(() =>
+      this.db.prepare('INSERT OR REPLACE INTO files (id, entry_id, blob, created_at) VALUES (?, ?, ?, ?)').run(row.id, row.entry_id, row.blob, row.created_at),
+    );
+  }
+
+  deleteFile(id: string): void {
+    this.write(() => this.db.prepare('DELETE FROM files WHERE id = ?').run(id));
+  }
+
+  /** Replaces everything with what `other` (an up-to-date Keys database) holds. */
+  replaceWith(other: DatabaseSync): void {
+    this.transaction(() => {
+      for (const table of ['meta', 'entries', 'categories', 'files']) {
+        this.db.exec(`DELETE FROM ${table}`);
+        const names = other.prepare(`PRAGMA table_info(${table})`).all().map((c) => String(c.name));
+        const insert = this.db.prepare(`INSERT INTO ${table} (${names.join(', ')}) VALUES (${names.map(() => '?').join(', ')})`);
+        for (const row of other.prepare(`SELECT ${names.join(', ')} FROM ${table}`).iterate()) insert.run(...names.map((n) => row[n]!));
+      }
+    });
   }
 
   rememberPurged(ids: Iterable<string>): void {

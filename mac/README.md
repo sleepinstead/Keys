@@ -104,3 +104,32 @@ Releases are built, signed and published from this Mac (Apple silicon only). The
 
 The app isn't signed with an Apple Developer ID, so macOS blocks the first launch of a downloaded copy:
 allow it in System Settings → Privacy & Security. Updates installed by the app itself aren't affected.
+
+## Signing with an Apple Developer account
+
+Both parts need a paid Apple Developer account. The scripts are ready but have never run against one.
+
+**No warning on first launch (notarization).** Create a "Developer ID Application" certificate in Xcode
+(Settings → Accounts → Manage Certificates), then save the login for Apple's checker once:
+
+```bash
+xcrun notarytool store-credentials keys-notary
+```
+
+and publish with both names set:
+
+```bash
+KEYS_SIGN_ID="Developer ID Application: …" KEYS_NOTARY_PROFILE=keys-notary scripts/release.sh notes.md --publish
+```
+
+**Filling in Safari and other apps (macOS AutoFill).** `autofill/` is an AutoFill extension for logins and
+two-factor codes (not passkeys). It asks the running Keys app, like the browser extension does. macOS only
+runs it with Apple's permission:
+
+1. On developer.apple.com, register `app.keys.native` and `app.keys.native.autofill`, both with the
+   capability "AutoFill Credential Provider".
+2. Make a Developer ID provisioning profile for each. If that capability isn't offered for Developer ID,
+   Apple allows it only for Mac App Store or development builds.
+3. Add `KEYS_PROFILE=…` and `KEYS_AUTOFILL_PROFILE=…` (the two files) to the command above.
+4. Turn Keys on in System Settings → General → AutoFill & Passwords, and enter the code it shows in
+   Keys → Settings → Browser extension → Connect.

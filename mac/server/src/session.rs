@@ -8,6 +8,7 @@ pub struct Sessions {
     key: Option<Key>,
     token: Option<String>,
     last_activity: i64,
+    last_tick: i64,
     /// Incremented on every open, rekey and lock, so the app can react (see App).
     pub opened: u64,
     pub locked: u64,
@@ -78,6 +79,15 @@ impl Sessions {
         if self.key.is_some() && now_ms() - self.last_activity >= idle_ms {
             self.lock();
         }
+    }
+
+    /// Called every second. A long gap means the computer slept: it wakes up locked.
+    pub fn tick(&mut self, now: i64, idle_ms: i64) {
+        if self.last_tick > 0 && now - self.last_tick > 30_000 {
+            self.lock();
+        }
+        self.last_tick = now;
+        self.expire_if_idle(idle_ms);
     }
 
     pub fn is_open(&self) -> bool {

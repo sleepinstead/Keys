@@ -12,7 +12,7 @@ Keys is a password manager that runs on your own computer, in your browser. Your
 - **Breach checks are optional** and use Have I Been Pwned. Your passwords never leave your computer.
 - **Unlocks your way:** a master password, a PIN, or no password or PIN. A password vault also supports an optional quick-unlock PIN.
 - **Has a safety net.** Deleted items go to Recently deleted first, and each item remembers its last 20 passwords.
-- **Imports and exports.** Bring logins over from Chrome, Firefox, Safari, 1Password, LastPass or Bitwarden. Export an encrypted backup, JSON or CSV.
+- **Imports and exports.** Bring everything over from 1Password, Bitwarden, LastPass or KeePass, or logins from Chrome, Firefox or Safari. Export an encrypted backup, JSON or CSV.
 - **Feels quick.** Right-click any item for shortcuts, press `⌘K` to search, `N` for a new item and `⌘⇧L` to lock.
 - **Light and dark themes**, or follow your system.
 

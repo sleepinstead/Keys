@@ -216,7 +216,7 @@ struct Sidebar: View {
                     heading("Types")
                     VStack(spacing: 1) {
                         ForEach(EntryType.allCases, id: \.self) { t in
-                            NavItem(key: "type:\(t)", label: t.many, icon: AnyView(Icon(t.icon.name)), count: byType[t] ?? 0, tone: ["login": "blue", "note": "orange", "apiKey": "violet", "recovery": "teal"][t.rawValue]!,
+                            NavItem(key: "type:\(t)", label: t.many, icon: AnyView(Icon(t.icon.name)), count: byType[t] ?? 0, tone: ["login": "blue", "note": "orange", "apiKey": "violet", "recovery": "teal", "card": "emerald", "identity": "sky"][t.rawValue]!,
                                     active: on(.type(t)), menuOpen: menuAt != nil && menuType == t, context: { menuType = t; menuCategory = nil; menuAt = $0 }) { vault.select(.items(.type(t))) }
                         }
                     }

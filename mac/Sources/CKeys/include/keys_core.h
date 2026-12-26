@@ -16,7 +16,7 @@ char *keys_start(uint16_t port, const char *app_version, const char *update_url,
                  const char *bundle_path, keys_event_fn events);
 /// Runs an API request ("/entries") in this process, without HTTP. The session token stays in Rust.
 void keys_request(const char *method, const char *path, const uint8_t *body, size_t len, keys_reply_fn reply, void *ctx);
-/// Small synchronous helpers: generate, entropy, pin_problem, host. JSON in, JSON out; free with keys_free.
+/// Small synchronous helpers: generate, entropy, pin_problem, host, totp, subtitle, expiry. JSON in, JSON out; free with keys_free.
 char *keys_call(const char *name, const char *json);
 /// Wipes the key and stops the server. Installs a downloaded update unless it was skipped.
 void keys_stop(void);

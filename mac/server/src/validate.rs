@@ -90,6 +90,46 @@ fn custom_fields(value: Option<&Value>) -> Result<Vec<CustomField>> {
         .collect()
 }
 
+fn websites(value: Option<&Value>) -> Result<Vec<String>> {
+    let list = match value {
+        None | Some(Value::Null) => return Ok(vec![]),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err(HttpError::new(400, "Websites must be a list")),
+    };
+    let list = list.iter().map(|u| Ok(str_field(Some(u), URL, "Website")?.trim().to_string())).collect::<Result<Vec<_>>>()?;
+    let list: Vec<String> = list.into_iter().filter(|u| !u.is_empty()).collect();
+    if list.len() > MAX_WEBSITES {
+        return Err(HttpError::new(400, format!("Too many websites (max {MAX_WEBSITES})")));
+    }
+    Ok(list)
+}
+
+fn two_factor_key(value: Option<&Value>) -> Result<String> {
+    let key = str_field(value, 2048, "Two-factor key")?.trim().to_string();
+    if !key.is_empty() && crate::totp::parse(&key).is_none() {
+        return Err(HttpError::coded(400, "That two-factor key isn’t valid. Paste the setup key or the otpauth:// link the website shows", "BAD_TOTP"));
+    }
+    Ok(key)
+}
+
+fn details(kind: &str, value: Option<&Value>) -> Result<serde_json::Map<String, Value>> {
+    let mut out = serde_json::Map::new();
+    for (key, label) in crate::details::fields(kind) {
+        let v = str_field(value.and_then(|v| v.get(key)), 500, label)?.trim().to_string();
+        if !v.is_empty() {
+            out.insert(key.to_string(), v.into());
+        }
+    }
+    Ok(out)
+}
+
+/// A file's own name: no folders, no control characters.
+pub fn clean_file_name(raw: Option<&Value>) -> String {
+    let name: String = raw.and_then(|v| v.as_str()).unwrap_or("").chars().filter(|c| *c as u32 > 0x1f && *c as u32 != 0x7f).collect();
+    let name = crate::util::js_slice(name.rsplit(['/', '\\']).next().unwrap_or("").trim(), 200);
+    if matches!(name.as_str(), "" | "." | "..") { "file".into() } else { name }
+}
+
 pub fn sanitize_entry_input(raw: &Value) -> Result<EntryInput> {
     let o = raw.as_object().ok_or_else(|| HttpError::new(400, "Invalid entry"))?;
     let kind = o.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -118,6 +158,9 @@ pub fn sanitize_entry_input(raw: &Value) -> Result<EntryInput> {
         favorite: truthy(o.get("favorite")),
         icon: icon(o.get("icon"))?,
         custom_fields: custom_fields(o.get("customFields"))?,
+        totp: if kind == "login" { two_factor_key(o.get("totp"))? } else { String::new() },
+        urls: if kind == "login" { websites(o.get("urls"))? } else { vec![] },
+        details: details(kind, o.get("details"))?,
     })
 }
 
@@ -221,6 +264,12 @@ fn hide_icons(o: &serde_json::Map<String, Value>, current: &HideIcons) -> HideIc
         if let Some(Value::Bool(b)) = raw.get("recovery") {
             next.recovery = *b;
         }
+        if let Some(Value::Bool(b)) = raw.get("card") {
+            next.card = *b;
+        }
+        if let Some(Value::Bool(b)) = raw.get("identity") {
+            next.identity = *b;
+        }
     }
     next
 }
@@ -237,6 +286,7 @@ pub fn sanitize_settings(raw: &Value, current: &Settings) -> Settings {
         outdated_days: int("outdatedDays", 30, 3650, current.outdated_days),
         breach_check_enabled: flag("breachCheckEnabled", current.breach_check_enabled),
         lock_on_hidden_seconds: int("lockOnHiddenSeconds", 0, 3600, current.lock_on_hidden_seconds),
+        lock_on_sleep: flag("lockOnSleep", current.lock_on_sleep),
         generator: o.get("generator").map(|g| generator_options(g, &current.generator)).unwrap_or_else(|| current.generator.clone()),
         appearance: match o.get("appearance").and_then(|v| v.as_str()) {
             Some(a @ ("system" | "light" | "dark")) => a.to_string(),

@@ -69,7 +69,7 @@ struct CredentialDialog: View {
                     else { Color.clear.frame(height: 0) }
                 }
                 .id("\(choice.type)-\(choice.pinLength)").opacity(faded ? 1 : 0)
-                Txt("Keys makes a new vault key. Older copies of your database keep their existing unlock method.", 12.5, 400, pal.text3, align: .center).frame(maxWidth: .infinity)
+                Txt("Keys makes a new vault key. Older copies of your database keep their existing unlock method. An emergency kit you made before stops working.", 12.5, 400, pal.text3, align: .center).frame(maxWidth: .infinity)
                 if let error { FormError(error) }
             }
         } foot: {
@@ -85,6 +85,7 @@ struct CredentialDialog: View {
         Task {
             do {
                 let r: Reply = try await Core.send("POST", "/account/change-password", ["current": current, "next": next, "type": choice.type])
+                await app.credentialChanged(to: next, none: r.credential.isNone)
                 changed(); close()
                 app.toast(r.credential.isNone ? "Keys now unlocks without a password or PIN" : "Unlock method updated")
             } catch { self.error = error.localizedDescription }
@@ -115,6 +116,33 @@ struct AutoUnlockDialog: View {
         error = nil
         Task {
             do { changed(try await Core.send("POST", "/auto-unlock", ["current": current])); close(); app.toast("Keys now opens on this computer without asking") } catch { self.error = error.localizedDescription; current = "" }
+            busy = false
+        }
+    }
+}
+
+struct TouchIDDialog: View {
+    var credential: Credential
+    var close: () -> Void
+    @State private var current = ""
+    @State private var busy = false
+    @State private var error: String?
+    @Environment(AppModel.self) private var app
+    var body: some View {
+        let name = credential.name
+        Dialog("Unlock with Touch ID?", description: "Any fingerprint added to this Mac can open Keys. Adding or removing one in System Settings turns this off.", width: 420, onEnter: submit, onClose: close) {
+            CredentialField(credential: credential, label: "Your \(name)", value: $current, hint: error, auto: true, center: false, submit: submit)
+        } foot: {
+            Btn("Cancel", .ghost, action: close)
+            Btn("Turn on", .primary, loading: busy, disabled: current.isEmpty, action: submit)
+        }
+    }
+    private func submit() {
+        guard !current.isEmpty, !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            do { try await TouchID.turnOn(current); app.refreshTouch(); close(); app.toast("Touch ID now unlocks Keys") } catch { self.error = error.localizedDescription; current = "" }
             busy = false
         }
     }
@@ -203,7 +231,8 @@ struct ConnectDialog: View {
 @MainActor enum Files {
     /// Tests answer the system panels with these.
     static var saveTo: URL?, openFrom: URL?
-    static func save(_ name: String, _ content: String) async throws -> Bool {
+    static func save(_ name: String, _ content: String) async throws -> Bool { try await save(name, Data(content.utf8)) }
+    static func save(_ name: String, _ content: Data) async throws -> Bool {
         var url = saveTo
         if url == nil {
             let p = NSSavePanel()
@@ -213,7 +242,7 @@ struct ConnectDialog: View {
             url = p.url
         }
         guard let url else { return false }
-        try Data(content.utf8).write(to: url, options: .atomic)
+        try content.write(to: url, options: .atomic)
         return true
     }
     static func open(_ types: [UTType] = [.json, .commaSeparatedText]) async -> URL? {
@@ -337,9 +366,9 @@ struct ImportDialog: View {
     @Environment(AppModel.self) private var app
     @Environment(\.pal) private var pal
     var body: some View {
-        Dialog("Import passwords", description: "Import a Keys backup, Bitwarden JSON, or a CSV. Bitwarden import supports logins and secure notes, uses the first website, and stores two-factor keys in hidden fields.", onEnter: submit, onClose: close) {
+        Dialog("Import passwords", description: "A Keys backup, 1Password (.1pux), Bitwarden (.json), KeePass (.kdbx), or a CSV from LastPass or a browser.", onEnter: submit, onClose: close) {
             VStack(spacing: 0) {
-                Press(label: file.map { "\($0.lastPathComponent), ready to import" } ?? "Drop a file here, or click to choose one", radius: 16, ring: false, auto: true, action: { Task { if let u = await Files.open() { pick(u) } } }) { s in
+                Press(label: file.map { "\($0.lastPathComponent), ready to import" } ?? "Drop a file here, or click to choose one", radius: 16, ring: false, auto: true, action: { Task { if let u = await Files.open([.json, .commaSeparatedText] + ["1pux", "kdbx"].compactMap { UTType(filenameExtension: $0) }) { pick(u) } } }) { s in
                     HStack(spacing: 14) {
                         TileIcon(Glyph("FileUp", 18))
                         Swap(file?.path ?? "") {
@@ -378,12 +407,12 @@ struct ImportDialog: View {
         error = nil
         Task {
             do {
-                let text = String(decoding: try await Task.detached { try Data(contentsOf: file) }.value, as: UTF8.self)
-                var body: [String: Any] = ["content": text]
+                let data = try await Task.detached { try Data(contentsOf: file) }.value
+                var body: [String: Any] = ["1pux", "kdbx"].contains(file.pathExtension.lowercased()) ? ["data": data.base64EncodedString()] : ["content": String(decoding: data, as: UTF8.self)]
                 if !password.isEmpty { body["password"] = password }
                 let r: Reply = try await Core.send("POST", "/import", body)
                 app.toast("Imported \(plural(r.imported, "item")) from \(r.source)" + (r.skipped > 0 ? ", skipped \(r.skipped)" : ""))
-                if let n = r.unsupported, n > 0 { app.toast("\(plural(n, "Bitwarden item")) left out. Keys imports logins and secure notes from Bitwarden.", error: true) }
+                if let n = r.unsupported, n > 0 { app.toast("\(plural(n, "item")) left out: Keys has no place for that kind of item.", error: true) }
                 vault.reloadAll()
                 close()
             } catch {

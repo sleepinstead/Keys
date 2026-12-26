@@ -2,7 +2,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
+import { getPublicSuffix } from 'tldts';
 import type { NextFunction, Request, Response } from 'express';
+import { backUp } from './backups.ts';
 import { randomId, randomToken, safeEqual } from './crypto.ts';
 import type { QuickUnlock } from './pin.ts';
 import { SESSION_HEADER } from './security.ts';
@@ -11,6 +13,9 @@ import { configDir } from './storage.ts';
 import type { Storage } from './storage.ts';
 import { HttpError, requireString } from './validate.ts';
 import type { Vault } from './vault.ts';
+import { createPasskey, originFor, signWith } from './passkeys.ts';
+import { codeFor } from '../shared/totp.ts';
+import { detailSubtitle } from '../shared/details.ts';
 import type { BrowserPairing } from '../shared/types.ts';
 
 /**
@@ -82,9 +87,8 @@ const bareHost = (url: URL) => url.hostname.toLowerCase().replace(/^www\./, '');
 /**
  * Whether a saved login belongs on a page. Same host (ignoring "www."), or a subdomain of the
  * saved host, so example.com also fills on accounts.example.com. A plain-http page only matches
- * a login saved with an explicit http:// address, and a saved port has to match.
- * shortcut: no public-suffix list, so a login saved for a shared host like github.io would also
- * match its subdomains; add the list if that ever matters.
+ * a login saved with an explicit http:// address, and a saved port has to match. An address many
+ * people share (github.io, co.uk) never covers its subdomains: those belong to someone else.
  */
 export function matchesSite(entryUrl: string, pageUrl: string): boolean {
   const page = siteOf(pageUrl, false);
@@ -94,8 +98,11 @@ export function matchesSite(entryUrl: string, pageUrl: string): boolean {
   if (saved.port && saved.port !== page.port) return false;
   const want = bareHost(saved);
   const host = bareHost(page);
-  return host === want || (want.includes('.') && host.endsWith(`.${want}`));
+  return host === want || (want.includes('.') && host.endsWith(`.${want}`) && getPublicSuffix(want, { allowPrivateDomains: true }) !== want);
 }
+
+/** Any of a login's websites. */
+export const matchesEntry = (e: { url: string; urls: string[] }, pageUrl: string) => [e.url, ...e.urls].some((u) => matchesSite(u, pageUrl));
 
 interface Deps {
   vault: Vault;
@@ -267,22 +274,98 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
     const all = req.query.all === '1';
     const logins = vault
       .listEntries(key)
-      .filter((e) => e.type === 'login' && (e.username || e.password))
-      .map((e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, icon: e.icon, matches: Boolean(url) && matchesSite(e.url, url) }))
+      .filter((e) => e.type === 'login' && (e.username || e.password || e.totp))
+      .map((e) => ({ id: e.id, title: e.title, username: e.username, url: e.url, icon: e.icon, hasTotp: Boolean(e.totp), matches: Boolean(url) && matchesEntry(e, url) }))
       .filter((e) => all || e.matches)
       .sort((a, b) => Number(b.matches) - Number(a.matches) || a.title.localeCompare(b.title));
     res.json({ logins });
   });
 
   /** A login's username and password, but only for a page it belongs to. */
-  ext.post('/fill', json, (req, res) => {
+  ext.post('/fill', json, async (req, res) => {
     pairingOf(req, res);
     const key = keyFor(true);
     const id = requireString(req.body?.id, 'Item', 64);
     const url = requireString(req.body?.url, 'Page address', 4096);
     const entry = vault.getEntry(key, id);
-    if (entry.type !== 'login' || !matchesSite(entry.url, url)) throw new HttpError(403, 'That login isn’t for this site', 'WRONG_SITE');
-    res.json({ username: entry.username, password: entry.password });
+    if (entry.type !== 'login' || !matchesEntry(entry, url)) throw new HttpError(403, 'That login isn’t for this site', 'WRONG_SITE');
+    res.json({ username: entry.username, password: entry.password, code: await codeFor(entry.totp) });
+  });
+
+  /** Cards and people for checkout and address forms: names and last digits only. */
+  ext.get('/wallet', (req, res) => {
+    pairingOf(req, res);
+    const items = vault
+      .listEntries(keyFor(false))
+      .filter((e) => e.type === 'card' || e.type === 'identity')
+      .map((e) => ({ id: e.id, type: e.type, title: e.title, subtitle: detailSubtitle(e.type, e.details), icon: e.icon }))
+      .sort((a, b) => a.title.localeCompare(b.title));
+    res.json({ items });
+  });
+
+  /** One card or identity, after the person picked it. Never a card's PIN, and never over plain http. */
+  ext.post('/wallet/fill', json, (req, res) => {
+    pairingOf(req, res);
+    const key = keyFor(true);
+    const page = siteOf(requireString(req.body?.url, 'Page address', 4096), false);
+    if (!page || (page.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(page.hostname))) {
+      throw new HttpError(403, 'This page isn’t secure (no https), so Keys won’t fill cards or addresses here', 'NOT_SECURE');
+    }
+    const entry = vault.getEntry(key, requireString(req.body?.id, 'Item', 64));
+    if (entry.type !== 'card' && entry.type !== 'identity') throw new HttpError(400, 'Only cards and identities can be filled here');
+    const { pin: _pin, ...details } = entry.details;
+    res.json({ type: entry.type, details });
+  });
+
+  // ---- passkeys
+
+  const passkeyInput = (body: unknown) => {
+    const o = (body ?? {}) as Record<string, unknown>;
+    const url = requireString(o.url, 'Page address', 4096);
+    const rpId = requireString(o.rpId, 'Site', 253).toLowerCase();
+    const ids = Array.isArray(o.credentials) ? o.credentials.filter((c): c is string => typeof c === 'string').slice(0, 200) : [];
+    const word = (k: string, max: number) => (typeof o[k] === 'string' ? o[k].slice(0, max) : '');
+    return { url, rpId, origin: originFor(url, rpId), ids, word, challenge: word('challenge', 4096) };
+  };
+  const passkeysFor = (key: Buffer, rpId: string, ids: string[]) =>
+    vault.listEntries(key).flatMap((e) => e.passkeys.filter((p) => p.rpId === rpId && (!ids.length || ids.includes(p.credentialId))).map((passkey) => ({ entry: e, passkey })));
+
+  /** Which saved passkeys a sign-in could use. Asking says nothing to the page (the extension shows them itself). */
+  ext.post('/passkeys', json, (req, res) => {
+    pairingOf(req, res);
+    const { rpId, ids } = passkeyInput(req.body);
+    const found = passkeysFor(keyFor(false), rpId, ids);
+    res.json({ passkeys: found.map(({ entry, passkey }) => ({ credentialId: passkey.credentialId, title: entry.title, username: passkey.userName || entry.username, icon: entry.icon })) });
+  });
+
+  /** Makes a passkey and saves it: in the login it belongs to (same site and username), or a new one. */
+  ext.post('/passkeys/create', json, (req, res) => {
+    pairingOf(req, res);
+    const key = keyFor(true);
+    const { url, rpId, origin, ids, word, challenge } = passkeyInput(req.body);
+    if (ids.length && passkeysFor(key, rpId, ids).length) throw new HttpError(409, 'Keys already has a passkey for this account', 'HAS_PASSKEY');
+    const userName = word('userName', 512);
+    const { passkey, response } = createPasskey({ rpId, userHandle: word('userHandle', 512), userName, userDisplayName: word('userDisplayName', 512) }, challenge, origin);
+    const same = (e: { username: string }) => e.username.trim().toLowerCase() === userName.trim().toLowerCase();
+    const home = vault.listEntries(key).find((e) => e.type === 'login' && matchesEntry(e, url) && same(e));
+    if (home) vault.patchEntryData(key, home.id, { passkeys: [...home.passkeys, passkey] }, undefined, true);
+    else {
+      vault.createEntry(
+        key,
+        { type: 'login', title: rpId.slice(0, 200), username: userName.trim(), password: '', url: rpId, notes: '', codes: '', categoryId: null, favorite: false, icon: '', customFields: [], totp: '', urls: [], details: {} },
+        { passkeys: [passkey] },
+      );
+    }
+    res.json(response);
+  });
+
+  ext.post('/passkeys/sign', json, (req, res) => {
+    pairingOf(req, res);
+    const key = keyFor(true);
+    const { rpId, origin, ids, challenge } = passkeyInput(req.body);
+    const found = ids.length === 1 ? passkeysFor(key, rpId, ids)[0] : undefined;
+    if (!found) throw new HttpError(404, 'That passkey isn’t in Keys any more');
+    res.json(signWith(found.passkey, challenge, origin));
   });
 
   /**
@@ -290,20 +373,19 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
    * (nothing is written); `save` needs the person's click on the prompt, which the extension enforces.
    */
   /**
-   * The saved login a submitted one would update: same username, saved for exactly this site.
+   * The saved login a submitted one would update: same username, one of its websites is exactly this site.
    * (Filling also works on subdomains, but a subdomain must never overwrite its parent's password.)
    */
   const loginFor = (key: Buffer, url: string, username: string) => {
     const page = siteOf(url, false);
+    const here = (address: string) => {
+      const saved = siteOf(address, true);
+      return saved !== null && page !== null && bareHost(saved) === bareHost(page) && saved.port === page.port && matchesSite(address, url);
+    };
     return vault.listEntries(key).find((e) => {
-      const saved = siteOf(e.url, true);
       return (
         e.type === 'login' &&
-        saved !== null &&
-        page !== null &&
-        bareHost(saved) === bareHost(page) &&
-        saved.port === page.port &&
-        matchesSite(e.url, url) &&
+        [e.url, ...e.urls].some(here) &&
         e.username.trim().toLowerCase() === username.trim().toLowerCase()
       );
     });
@@ -351,17 +433,20 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
       favorite: false,
       icon: '',
       customFields: [],
+      totp: '',
+      urls: [],
+      details: {},
     });
     res.json({ status: 'saved', id: created.id });
   });
 
   /** For the popup's copy buttons, which the person presses themselves. */
-  ext.post('/secret', json, (req, res) => {
+  ext.post('/secret', json, async (req, res) => {
     pairingOf(req, res);
     const key = keyFor(true);
     const entry = vault.getEntry(key, requireString(req.body?.id, 'Item', 64));
     if (entry.type !== 'login') throw new HttpError(400, 'Only logins can be copied here');
-    res.json({ username: entry.username, password: entry.password });
+    res.json({ username: entry.username, password: entry.password, code: await codeFor(entry.totp) });
   });
 
   /** Unlocks Keys from the extension, with the same password checks and lockout as the app. */
@@ -378,6 +463,7 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
     const pin = vault.readPin(key);
     if (pin) await quick.arm(key, pin);
     sessions.open(key);
+    backUp(vault.store);
     res.json({ unlocked: true });
   });
 

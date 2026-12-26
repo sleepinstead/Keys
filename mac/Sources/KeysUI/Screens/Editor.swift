@@ -29,7 +29,7 @@ struct EditorDialog: View {
 
     private var entry: Entry? { session.entry }
     private var hidden: Bool { vault.settings.hideIcons[form.type] }
-    private var iconOrigin: String { form.type != .note && !hidden && form.icon.isEmpty ? SiteIcons.origin(form.url) : "" }
+    private var iconOrigin: String { form.type.hasSite && !hidden && form.icon.isEmpty ? SiteIcons.origin(form.url) : "" }
     private var previewIcon: String { preview.map { $0.origin == iconOrigin ? $0.icon : "" } ?? "" }
     private var titled: Bool { !form.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -79,12 +79,12 @@ struct EditorDialog: View {
 
     @ViewBuilder private var fields: some View {
         let t = form.type
-        if entry == nil { Segmented("Item type", EntryType.allCases.map { ($0, $0.one) }, value: t, block: true) { form.type = $0 } }
+        if entry == nil { Segmented("Item type", EntryType.allCases.map { ($0, $0.one) }, value: t, block: true, tight: true) { form.type = $0 } }
 
         HStack(alignment: .bottom, spacing: 12) {
             if !hidden { IconPicker(icon: form.icon.isEmpty ? previewIcon : form.icon, title: form.title, type: t, url: form.url) { form.icon = $0 } }
             label("Name") {
-                Input("Name", text: limited(\.title, 200), placeholder: t == .login ? "e.g. GitHub" : t == .apiKey ? "e.g. Stripe live key" : t == .note ? "e.g. Wi-Fi details" : "e.g. Google account",
+                Input("Name", text: limited(\.title, 200), placeholder: t == .login ? "e.g. GitHub" : t == .apiKey ? "e.g. Stripe live key" : t == .note ? "e.g. Wi-Fi details" : t == .card ? "e.g. Everyday card" : t == .identity ? "e.g. Home address" : "e.g. Google account",
                       size: .lg, auto: true, font: 14.5, weight: 500, onSubmit: submit)
             }
             IconBtn(form.favorite ? "Remove from favorites" : "Add to favorites", Glyph("Star", 18), size: 40, tint: form.favorite ? pal.favorite : nil, fill: form.favorite ? pal.favorite : nil) { form.favorite.toggle() }
@@ -114,12 +114,23 @@ struct EditorDialog: View {
 
     @ViewBuilder private var details: some View {
         let t = form.type
-        if t != .note {
+        if !t.fields.isEmpty {
+            AutoGrid(min: 0, gap: 12, fixed: win.width <= 860 ? 1 : 2) {
+                ForEach(t.fields) { f in
+                    label(f.label) {
+                        Input(f.label, text: Binding { form.details[f.id] ?? "" } set: { form.details[f.id] = $0.isEmpty ? nil : String($0.prefix(300)) }, placeholder: f.placeholder, secure: f.secret && !showPassword, mono: f.mono,
+                              trail: f.secret ? AnyView(IconBtn("\(showPassword ? "Hide" : "Show") \(f.what)", Glyph(showPassword ? "EyeOff" : "Eye")) { showPassword.toggle() }.padding(.trailing, -3)) : nil, onSubmit: submit)
+                    }
+                }
+            }
+        }
+        if t.hasSite {
             AutoGrid(min: 0, gap: 12, fixed: win.width <= 860 ? 1 : 2) {
                 label(t.usernameLabel) { Input(t.usernameLabel, text: limited(\.username, 512), placeholder: t == .apiKey ? "Optional" : "Email or username", onSubmit: submit) }
                 label(t.urlLabel) { Input(t.urlLabel, text: limited(\.url), placeholder: "example.com", onSubmit: submit) }
             }
         }
+        if t == .login, !form.url.isEmpty || !form.urls.isEmpty { moreSites }
         if t == .login || t == .apiKey {
             VStack(alignment: .leading, spacing: 6) {
                 Txt(t.passwordLabel, 12.5, 500, pal.text2).accessibilityHidden(true)
@@ -140,6 +151,12 @@ struct EditorDialog: View {
                 if let e = entry, !e.password.isEmpty, form.password != e.password, generatorOpen { kept.padding(.top, 6) }
             }
         }
+        if t == .login {
+            let bad = !form.totp.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && Totp.code(form.totp) == nil
+            Field("Two-factor key", hint: bad ? "Keys can’t read this. Paste the setup key or the otpauth:// link the site shows." : nil, bad: true, gap: 6, size: 12.5, weight: 500, muted: true) {
+                Input("Two-factor key", text: limited(\.totp, 2048), placeholder: "Setup key from the site", secure: !showPassword, mono: true, onSubmit: submit)
+            }
+        }
         if t == .recovery {
             VStack(alignment: .leading, spacing: 6) {
                 Txt("Recovery codes", 12.5, 500, pal.text2)
@@ -150,6 +167,25 @@ struct EditorDialog: View {
         if t == .note || entry?.notes.isEmpty == false {
             label(t.notesLabel) {
                 TextArea(t.notesLabel, text: limited(\.notes), placeholder: "Write anything. It’s encrypted like everything else.", minHeight: t == .note ? 237 : 107, maxHeight: t == .note ? 237 : 107)
+            }
+        }
+    }
+
+    /// Other websites the same login works on.
+    private var moreSites: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(form.urls.enumerated()), id: \.offset) { i, _ in
+                HStack(spacing: 6) {
+                    Input("Website \(i + 2)", text: Binding { form.urls.indices.contains(i) ? form.urls[i] : "" } set: { if form.urls.indices.contains(i) { form.urls[i] = $0 } }, placeholder: "another-site.com", key: "site:\(i)", onSubmit: submit)
+                    IconBtn("Remove website \(i + 2)", Glyph("X")) { if form.urls.indices.contains(i) { form.urls.remove(at: i) } }
+                }
+            }
+            if form.urls.count < maxWebsites {
+                Btn("Add website", .ghost, .sm, icon: Glyph("Plus", 14)) {
+                    form.urls.append("")
+                    let n = form.urls.count - 1
+                    DispatchQueue.main.async { focusControl("site:\(n)") }
+                }
             }
         }
     }
@@ -194,10 +230,14 @@ struct EditorDialog: View {
                 if out.icon.isEmpty { out.icon = previewIcon }
                 if out.icon.isEmpty, !origin.isEmpty { out.icon = await draft.soon(origin) }
                 if drop {
-                    if t == .note { out.username = ""; out.url = "" }
+                    if !t.hasSite { out.username = ""; out.url = "" }
+                    if t != .login { out.totp = ""; out.urls = [] }
                     if t != .login, t != .apiKey { out.password = "" }
                     if t != .note, entry?.notes.isEmpty != false { out.notes = "" }
                 }
+                out.totp = out.totp.trimmingCharacters(in: .whitespacesAndNewlines)
+                out.urls = out.urls.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                if t.fields.isEmpty { out.details = [:] } else if let e = out.details["expiry"] { out.details["expiry"] = Core.call("expiry", e) as? String ?? e }
                 let codes = form.codes.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.joined(separator: "\n")
                 out.codes = t == .recovery || !drop ? codes : ""
                 out.customFields = drop && t == .note ? [] : form.customFields.filter { !$0.label.trimmingCharacters(in: .whitespaces).isEmpty || !$0.value.isEmpty }
@@ -348,7 +388,7 @@ private struct IconPicker: View {
                   change(i < Self.colors.count ? "tint:\(Self.colors[i].name)" : "none")
               }) {
             var items: [MenuItem] = []
-            if type != .note {
+            if type.hasSite {
                 items.append(MenuItem("Website icon", icon: Glyph("Globe", 15)) {
                     if url.trimmingCharacters(in: .whitespaces).isEmpty { app.toast("Add the website address first, then pick this again.", error: true) } else { run("Website icon added") { try await SiteIcons.load(url) } }
                 })

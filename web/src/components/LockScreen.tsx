@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
 import { AnimatePresence, motion, useAnimate } from 'motion/react';
-import { ArrowLeft, ArrowRight, Asterisk, Check, CloudOff, Eye, EyeOff, Grid3x3, Hash, HardDrive, KeyRound, Lock, LockOpen, ShieldCheck, Sparkles } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Asterisk, Check, CloudOff, Eye, EyeOff, Grid3x3, Hash, HardDrive, KeyRound, LifeBuoy, Lock, LockOpen, ShieldCheck, Sparkles } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { api, errorMessage, LOCK_EVENT } from '../api.ts';
 import { collapse, dialog, fade } from '../motion.ts';
@@ -11,6 +11,8 @@ import type { VaultStatus } from '../../shared/types.ts';
 import { CREDENTIAL_NAMES } from './credential.tsx';
 import type { CredentialChoice } from './credential.tsx';
 import { Dial } from './Dial.tsx';
+import { RecoveryDialog } from './RecoveryKit.tsx';
+import { useToast } from '../context.tsx';
 import { StorageDialog } from './StorageDialog.tsx';
 import type { StorageMode } from './StorageDialog.tsx';
 import type { DialState } from './Dial.tsx';
@@ -123,6 +125,8 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
   const vaultKind = status.credential.type;
   const pinVault = status.credential.type === 'pin' ? status.credential.length : null;
   const [choice, setChoice] = useState<CredentialChoice>({ type: 'password', pinLength: 6 });
+  const [recovering, setRecovering] = useState(false);
+  const toast = useToast();
   const [storageMode, setStorageMode] = useState<StorageMode | null>(null);
   /** Setup is three steps: welcome, choose how to unlock, create it. */
   const [step, setStep] = useState(0);
@@ -550,6 +554,21 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
               {method === 'pin' ? `Use ${CREDENTIAL_NAMES[vaultKind]} instead` : 'Use PIN instead'}
             </button>
           )}
+
+          {status.recoveryKit && vaultKind !== 'none' && (
+            <button type="button" className="text-btn lock-switch" disabled={locked} onClick={() => setRecovering(true)}>
+              <LifeBuoy size={14} />
+              Forgot your {vaultKind === 'pin' ? 'PIN' : 'password'}?
+            </button>
+          )}
+          <RecoveryDialog
+            open={recovering}
+            onClose={() => setRecovering(false)}
+            onRecovered={(next) => {
+              succeed(next);
+              toast('Your new master password is set. Make a new emergency kit in Settings.');
+            }}
+          />
 
           {storageDialog}
         </motion.section>

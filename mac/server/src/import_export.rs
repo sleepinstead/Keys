@@ -5,7 +5,7 @@ use crate::db::{purged_ids, Store, Table};
 use crate::error::{HttpError, Result};
 use crate::types::*;
 use crate::validate::sanitize_entry_input;
-use crate::vault;
+use crate::{importers, vault};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine;
 use regex::Regex;
@@ -18,11 +18,12 @@ pub const EXPORT_AAD: &str = "vaultx:export:v1";
 const BACKUP_VERSION: i64 = 2;
 const MAX_CSV_ROWS: usize = 100_001;
 const MAX_CSV_FIELDS: usize = 200;
-const KEYS_CSV_HEADER: [&str; 9] = ["type", "title", "username", "password", "url", "notes", "codes", "category", "favorite"];
+const KEYS_CSV_HEADER: [&str; 12] = ["type", "title", "username", "password", "url", "notes", "codes", "category", "favorite", "totp", "websites", "details"];
+const OLD_CSV_COLUMNS: usize = 9;
 static FORMULA_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[=+\-@\t\r]").unwrap());
 static UUID_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$").unwrap());
 
-fn snapshot(store: &mut Store, key: &[u8], types: &[&str]) -> Result<Map<String, Value>> {
+fn snapshot(store: &mut Store, key: &[u8], types: &[&str], with_files: bool) -> Result<Map<String, Value>> {
     let categories = vault::list_categories(store, key)?;
     let names: HashMap<&str, &str> = categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
     let mut colors = Map::new();
@@ -33,16 +34,25 @@ fn snapshot(store: &mut Store, key: &[u8], types: &[&str]) -> Result<Map<String,
         .into_iter()
         .filter(|e| types.contains(&e.data.kind.as_str()))
         .map(|e| {
+            let mut files = vec![];
+            for a in e.data.attachments.iter().filter(|_| with_files) {
+                if store.get_file(&a.id)?.is_none() {
+                    continue; // still syncing from another computer
+                }
+                let (name, data) = vault::read_file(store, key, &e.id, &a.id)?;
+                files.push(json!({ "name": name, "data": STANDARD.encode(&data) }));
+            }
             let d = e.data;
-            json!({
+            Ok(json!({
                 "id": e.id, "type": d.kind, "title": d.title, "username": d.username, "password": d.password,
                 "url": d.url, "notes": d.notes, "codes": d.codes,
                 "category": d.category_id.as_deref().and_then(|id| names.get(id).copied()),
                 "favorite": d.favorite, "icon": d.icon, "customFields": d.custom_fields,
+                "totp": d.totp, "urls": d.urls, "details": d.details, "passkeys": d.passkeys, "files": files,
                 "createdAt": e.created_at, "passwordUpdatedAt": d.password_updated_at, "history": d.history,
-            })
+            }))
         })
-        .collect();
+        .collect::<Result<_>>()?;
     let mut out = Map::new();
     out.insert("categories".into(), json!(categories.iter().map(|c| &c.name).collect::<Vec<_>>()));
     out.insert("categoryColors".into(), Value::Object(colors));
@@ -148,7 +158,7 @@ pub fn to_csv(rows: &[Vec<String>]) -> String {
     rows.iter().map(|r| r.iter().map(|c| csv_cell(c)).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\r\n") + "\r\n"
 }
 
-const ALIASES: [(&str, &[&str]); 9] = [
+const ALIASES: [(&str, &[&str]); 12] = [
     ("type", &["type"]),
     ("title", &["title", "name", "account", "site name", "item name"]),
     ("url", &["url", "login_uri", "website", "uri", "web site", "login url", "site"]),
@@ -158,6 +168,9 @@ const ALIASES: [(&str, &[&str]); 9] = [
     ("codes", &["codes", "recovery codes"]),
     ("category", &["category", "folder", "grouping", "group"]),
     ("favorite", &["favorite", "fav", "favourite"]),
+    ("totp", &["totp", "login_totp", "otpauth", "otp", "one-time password", "two-factor key"]),
+    ("urls", &["websites"]),
+    ("details", &["details"]),
 ];
 
 fn from_csv(text: &str) -> Result<Vec<Value>> {
@@ -166,7 +179,7 @@ fn from_csv(text: &str) -> Result<Vec<Value>> {
         return Err(HttpError::new(400, "CSV has no data rows"));
     }
     let header: Vec<String> = rows[0].iter().map(|h| h.trim().to_lowercase()).collect();
-    let ours = header.join(",") == KEYS_CSV_HEADER.join(",");
+    let ours = [&KEYS_CSV_HEADER[..], &KEYS_CSV_HEADER[..OLD_CSV_COLUMNS]].iter().any(|h| *h == header);
     let idx: HashMap<&str, Option<usize>> =
         ALIASES.iter().map(|(f, names)| (*f, header.iter().position(|h| names.contains(&h.as_str())))).collect();
     if idx["password"].is_none() && idx["notes"].is_none() {
@@ -192,6 +205,11 @@ fn from_csv(text: &str) -> Result<Vec<Value>> {
                 "login".into()
             };
             let url = get("url");
+            if url == "http://sn" {
+                let folder = Some(get("category").trim().to_string()).filter(|c| !c.is_empty());
+                return json!(importers::from_lastpass_note(&get("title"), &get("notes"), folder, get("favorite") == "1"));
+            }
+            let details = if ours { serde_json::from_str::<Value>(&get("details")).unwrap_or(json!({})) } else { json!({}) };
             let title = {
                 let t = get("title").trim().to_string();
                 if !t.is_empty() {
@@ -209,56 +227,9 @@ fn from_csv(text: &str) -> Result<Vec<Value>> {
                 "category": if category.is_empty() { Value::Null } else { json!(category) },
                 "favorite": favorite,
                 "customFields": [],
-            })
-        })
-        .collect())
-}
-
-// ----------------------------------------------------------- Bitwarden
-
-fn from_bitwarden(data: &Value) -> Result<Vec<Value>> {
-    let folders_raw = data.get("folders").filter(|f| !f.is_null());
-    if folders_raw.is_some_and(|f| !f.is_array()) {
-        return Err(HttpError::new(400, "Invalid Bitwarden format: expected a folder list"));
-    }
-    let folders: HashMap<String, String> = folders_raw
-        .and_then(|f| f.as_array())
-        .map(|a| {
-            a.iter()
-                .filter_map(|f| Some((f.get("id")?.as_str()?.to_string(), f.get("name")?.as_str()?.to_string())))
-                .collect()
-        })
-        .unwrap_or_default();
-    let items = data.get("items").and_then(|i| i.as_array()).cloned().unwrap_or_default();
-    Ok(items
-        .iter()
-        .filter(|i| matches!(i.get("type").and_then(|t| t.as_i64()), Some(1 | 2)))
-        .map(|i| {
-            let s = |v: Option<&Value>| v.and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let login = i.get("login").filter(|l| l.is_object());
-            let mut fields: Vec<Value> = vec![];
-            if let Some(totp) = login.and_then(|l| l.get("totp")).and_then(|t| t.as_str()).filter(|t| !t.is_empty()) {
-                fields.push(json!({ "id": "", "label": "Two-factor key", "value": totp, "hidden": true }));
-            }
-            for f in i.get("fields").and_then(|f| f.as_array()).into_iter().flatten().filter(|f| f.is_object()) {
-                fields.push(json!({
-                    "id": "", "label": s(f.get("name")), "value": s(f.get("value")),
-                    "hidden": f.get("type").and_then(|t| t.as_i64()) == Some(1),
-                }));
-            }
-            let name = s(i.get("name"));
-            let folder = i.get("folderId").and_then(|f| f.as_str()).and_then(|f| folders.get(f)).filter(|n| !n.is_empty());
-            json!({
-                "type": if i.get("type").and_then(|t| t.as_i64()) == Some(2) { "note" } else { "login" },
-                "title": if name.is_empty() { "Imported item".to_string() } else { name },
-                "username": s(login.and_then(|l| l.get("username"))),
-                "password": s(login.and_then(|l| l.get("password"))),
-                "url": s(login.and_then(|l| l.get("uris")).and_then(|u| u.get(0)).and_then(|u| u.get("uri"))),
-                "notes": s(i.get("notes")),
-                "codes": "",
-                "category": folder,
-                "favorite": crate::validate::truthy(i.get("favorite")),
-                "customFields": fields,
+                "totp": get("totp"),
+                "urls": if ours { get("urls").split('\n').filter(|u| !u.is_empty()).map(String::from).collect() } else { vec![] },
+                "details": details,
             })
         })
         .collect())
@@ -273,8 +244,8 @@ pub struct ExportPlan {
 }
 
 /// The vault's contents for an export (fast; the encryption key is derived afterwards).
-pub fn plan_export(store: &mut Store, key: &[u8], types: &[&str]) -> Result<ExportPlan> {
-    let data = snapshot(store, key, types)?;
+pub fn plan_export(store: &mut Store, key: &[u8], types: &[&str], with_files: bool) -> Result<ExportPlan> {
+    let data = snapshot(store, key, types, with_files)?;
     if data["entries"].as_array().is_none_or(|a| a.is_empty()) {
         return Err(HttpError::new(400, "There are no items of those kinds to export"));
     }
@@ -311,6 +282,9 @@ pub fn finish_export(plan: ExportPlan, format: &str, enc: Option<(&KdfParams, &[
                 rows.push(vec![
                     s("type"), s("title"), s("username"), s("password"), s("url"), s("notes"), s("codes"), s("category"),
                     if e.get("favorite").and_then(|f| f.as_bool()) == Some(true) { "1".into() } else { "0".into() },
+                    s("totp"),
+                    e["urls"].as_array().into_iter().flatten().filter_map(|u| u.as_str()).collect::<Vec<_>>().join("\n"),
+                    e["details"].as_object().filter(|d| !d.is_empty()).map(|d| json!(d).to_string()).unwrap_or_default(),
                 ]);
             }
             Ok(json!({ "filename": format!("keys-{stamp}-UNENCRYPTED.csv"), "mime": "text/csv", "content": to_csv(&rows) }))
@@ -332,6 +306,20 @@ pub struct Parsed {
 pub enum ImportFile {
     Ready(Parsed),
     Encrypted { kdf: KdfParams, data: String },
+}
+
+/// Other apps' binary files: a KeePass database or a 1Password export. Slow for KeePass.
+pub fn read_binary(data: &[u8], password: Option<&str>) -> Result<Parsed> {
+    if importers::is_kdbx(data) {
+        let password = password.ok_or_else(|| HttpError::coded(400, "This KeePass file is encrypted; enter its password", "NEEDS_PASSWORD"))?;
+        let entries = importers::from_kdbx(data, password)?;
+        return Ok(Parsed { source: "KeePass", data: json!({ "categories": [], "entries": entries }), native: false, unsupported: 0 });
+    }
+    if data.starts_with(b"PK\x03\x04") {
+        let (entries, unsupported) = importers::from_1pux(data)?;
+        return Ok(Parsed { source: "1Password", data: json!({ "categories": [], "entries": entries }), native: false, unsupported });
+    }
+    Err(HttpError::new(400, "Keys can’t read this kind of file"))
 }
 
 pub fn inspect_import(content: &str, has_password: bool) -> Result<ImportFile> {
@@ -364,7 +352,7 @@ pub fn inspect_import(content: &str, has_password: bool) -> Result<ImportFile> {
         return Err(HttpError::new(400, "Encrypted Bitwarden exports are not supported; export as unencrypted JSON"));
     }
     if let Some(items) = v.get("items").and_then(|i| i.as_array()) {
-        let entries = from_bitwarden(&v)?;
+        let entries = importers::from_bitwarden(&v)?;
         let unsupported = items.len() - entries.len();
         return Ok(ImportFile::Ready(Parsed { source: "Bitwarden JSON", data: json!({ "categories": [], "entries": entries }), native: false, unsupported }));
     }
@@ -381,7 +369,7 @@ fn fingerprint(e: &EntryInput, history: &[HistoryItem], native: bool) -> String 
     let fields: Vec<Value> = e.custom_fields.iter().map(|f| json!([f.label, f.value, f.hidden])).collect();
     let mut parts = vec![
         json!(e.kind), json!(e.title.trim()), json!(e.username.trim()), json!(e.password), json!(e.url.trim()),
-        json!(e.notes), json!(e.codes), json!(fields),
+        json!(e.notes), json!(e.codes), json!(fields), json!(e.totp), json!(e.urls), json!(e.details),
     ];
     if native {
         parts.push(json!(e.category_id));
@@ -390,6 +378,26 @@ fn fingerprint(e: &EntryInput, history: &[HistoryItem], native: bool) -> String 
         parts.push(json!(history.iter().map(|h| json!([h.password, h.changed_at])).collect::<Vec<_>>()));
     }
     serde_json::to_string(&parts).unwrap()
+}
+
+fn passkeys_of(raw: Option<&Value>) -> Vec<Passkey> {
+    raw.and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .take(20)
+        .filter_map(|p| serde_json::from_value::<Passkey>(p.clone()).ok())
+        .filter(|p| !p.credential_id.is_empty() && !p.rp_id.is_empty() && p.credential_id.len() <= 2048 && crate::passkeys::usable_key(&p.private_key))
+        .collect()
+}
+
+fn files_of(raw: Option<&Value>) -> Vec<(String, Vec<u8>)> {
+    raw.and_then(|p| p.as_array())
+        .into_iter()
+        .flatten()
+        .take(MAX_FILES)
+        .filter_map(|f| Some((crate::validate::clean_file_name(f.get("name")), crate::crypto::b64_lenient(f.get("data")?.as_str()?))))
+        .filter(|(_, data)| data.len() <= MAX_FILE_BYTES)
+        .collect()
 }
 
 fn finite(v: Option<&Value>) -> Option<i64> {
@@ -458,6 +466,7 @@ pub fn import_parsed(store: &mut Store, key: &[u8], parsed: Parsed) -> Result<Va
             let mut with = obj.clone();
             with.insert("icon".into(), icon);
             with.insert("categoryId".into(), Value::Null);
+            importers::place_totp(&mut with);
             let Ok(mut input) = sanitize_entry_input(&Value::Object(with)) else {
                 skipped += 1;
                 continue;
@@ -507,6 +516,8 @@ pub fn import_parsed(store: &mut Store, key: &[u8], parsed: Parsed) -> Result<Va
                 created_at: finite(raw.get("createdAt")),
                 password_updated_at: finite(raw.get("passwordUpdatedAt")),
                 history,
+                passkeys: passkeys_of(raw.get("passkeys")),
+                files: files_of(raw.get("files")),
             })?;
             if !native {
                 existing.insert(signature, 1);

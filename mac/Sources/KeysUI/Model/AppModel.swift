@@ -54,8 +54,10 @@ struct Question { var title: String; var body: String?; var confirm: String; var
 
     func set(_ s: VaultStatus) {
         if s.unlocked, vault == nil, let settings = s.settings { vault = VaultModel(self, s, settings); if pairing { pairing = false; DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { self.pairBrowser() } } }
+        if s.unlocked, searching { searching = false; vault?.paletteOpen = true }
         if !s.unlocked { vault?.stop(); vault = nil }
         status = s
+        refreshTouch()
         // Automatic unlock applies when opening Keys. After a lock, wait for the user to reopen it.
         if autoOpening, !autoStarted {
             autoStarted = true
@@ -67,7 +69,7 @@ struct Question { var title: String; var body: String?; var confirm: String; var
 
     func updateUnlock(_ s: VaultStatus) {
         guard var now = status, now.unlocked else { return }
-        (now.credential, now.autoUnlock, now.pin) = (s.credential, s.autoUnlock, s.pin)
+        (now.credential, now.autoUnlock, now.pin, now.recoveryKit) = (s.credential, s.autoUnlock, s.pin, s.recoveryKit)
         status = now
     }
 
@@ -94,6 +96,43 @@ struct Question { var title: String; var body: String?; var confirm: String; var
         locked(ask: false)
         Task { _ = try? await Core.request("POST", "/lock"); await refresh() }
     }
+
+    /// The Mac went to sleep or its screen locked. The core also locks a session only the extension opened.
+    func sleep() {
+        if vault?.settings.lockOnSleep == true { lock() }
+        Task {
+            struct Reply: Decodable { var locked: Bool }
+            if let r: Reply = try? await Core.send("POST", "/device/sleep"), r.locked { locked() }
+        }
+    }
+
+    // ---- Touch ID
+
+    /// The open database's identity, and whether this Mac's Touch ID opens it.
+    private(set) var touchID: String?
+    private(set) var touchOn = false
+    private(set) var touchAvailable = false
+    func refreshTouch() {
+        Task {
+            struct Reply: Decodable { var id: String? }
+            let r: Reply? = try? await Core.get("/device/id")
+            touchID = r?.id
+            touchAvailable = touchID != nil && TouchID.available
+            touchOn = TouchID.has(touchID) && touchAvailable
+        }
+    }
+    func turnTouchOff() { TouchID.remove(touchID); touchOn = false }
+    /// A new password means a new vault key: seal that one, or drop the old record.
+    func credentialChanged(to next: String, none: Bool) async {
+        let was = TouchID.has(touchID)
+        TouchID.remove(touchID)
+        if was, !none { try? await TouchID.turnOn(next) }
+        refreshTouch()
+    }
+
+    /// The menu bar and the shortcut: search now, or right after the next unlock.
+    @ObservationIgnored private var searching = false
+    func search() { if let vault { vault.paletteOpen = true } else { searching = true } }
 
     func apply(appearance: String) {
         NSApp.appearance = appearance == "light" ? NSAppearance(named: .aqua) : appearance == "dark" ? NSAppearance(named: .darkAqua) : nil
@@ -178,7 +217,7 @@ struct Question { var title: String; var body: String?; var confirm: String; var
 
     @discardableResult func copy(_ text: String, _ what: String, secret: Bool = true) async -> Bool {
         let seconds = vault?.settings.clipboardClearSeconds ?? 30
-        guard Clipboard.copy(text, clearAfter: secret ? seconds : 0) else { toast("Couldn’t copy. Click inside Keys and try again.", error: true); return false }
+        guard Clipboard.copy(text, clearAfter: secret ? seconds : 0, secret: secret) else { toast("Couldn’t copy. Click inside Keys and try again.", error: true); return false }
         toast(secret && seconds > 0 ? "Copied \(what). Auto-clear in \(Int(seconds))s if clipboard access is available." : "Copied \(what)")
         return true
     }
@@ -196,13 +235,13 @@ struct Question { var title: String; var body: String?; var confirm: String; var
     #endif
     private static var timer: DispatchWorkItem?
     private static var pending: SHA256Digest?
-    static func copy(_ text: String, clearAfter: Double) -> Bool {
+    static func copy(_ text: String, clearAfter: Double, secret: Bool) -> Bool {
         timer?.cancel(); timer = nil; pending = nil
         let board = Self.board
         board.clearContents()
         let ok = board.setString(text, forType: .string)
         // Clipboard managers that follow nspasteboard.org leave secrets out of their history.
-        if clearAfter > 0 { board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
+        if secret { board.setString("", forType: NSPasteboard.PasteboardType("org.nspasteboard.ConcealedType")) }
         guard ok, clearAfter > 0 else { return ok }
         pending = SHA256.hash(data: Data(text.utf8))
         let work = DispatchWorkItem { MainActor.assumeIsolated { wipe() } }

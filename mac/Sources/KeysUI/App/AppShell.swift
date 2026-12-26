@@ -67,18 +67,33 @@ import SwiftUI
         if let audit = Audit.shared { audit.begin(window); return }
         #endif
         window.center()
+        ThisMac.shared.start { [weak self] search in self?.show(search: search) }
+        // Opened by macOS at login with the icon in the menu bar: wait there.
+        if ThisMac.shared.menuBar, ThisMac.openedAtLogin { return }
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
+
+    /// From the menu bar, the shortcut or the Dock. The shortcut again puts Keys away.
+    private func show(search: Bool) {
+        if search, NSApp.isActive, window.isKeyWindow, AppModel.shared.vault?.paletteOpen == true {
+            AppModel.shared.vault?.paletteOpen = false
+            NSApp.hide(nil)
+            return
+        }
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        NSApp.unhide(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if search { AppModel.shared.search() }
+    }
+    public func applicationShouldHandleReopen(_ s: NSApplication, hasVisibleWindows: Bool) -> Bool { if !hasVisibleWindows { show(search: false) }; return true }
 
     private func event(_ name: String) {
         switch name {
         case "restart": relaunch = true; NSApp.terminate(nil)
         case "open", "open:connect-browser":
-            if window.isMiniaturized { window.deminiaturize(nil) }
-            NSApp.unhide(nil)
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
+            show(search: false)
             if name != "open" { AppModel.shared.pairBrowser() }
         default: break
         }
@@ -88,7 +103,8 @@ import SwiftUI
     public func windowDidBecomeKey(_ n: Notification) { AppModel.shared.holdToasts(.away, false) }
 
     // Closing the window quits, as a single-window utility should; the key is wiped on exit.
-    public func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { true }
+    // With the menu bar icon on, Keys stays there instead.
+    public func applicationShouldTerminateAfterLastWindowClosed(_ s: NSApplication) -> Bool { !ThisMac.shared.menuBar }
     public func applicationWillTerminate(_ n: Notification) {
         Clipboard.clearNow()
         Core.stop()

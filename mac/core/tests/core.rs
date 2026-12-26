@@ -170,3 +170,45 @@ async fn no_release_yet_is_not_an_error() {
     assert_eq!(s["state"], "error");
     assert!(!s["error"].as_str().unwrap().contains("127.0.0.1"), "no addresses in what the person reads: {s}");
 }
+
+#[tokio::test]
+async fn touch_id_and_sleep_are_for_this_app_only() {
+    let c = core();
+    let (s, v) = ask(&c, "GET", "/device/id", Value::Null).await;
+    let id = v["id"].as_str().expect("known while locked").to_string();
+    assert_eq!(s, 200);
+    assert_eq!(ask(&c, "POST", "/device/key", json!({ "current": PASSWORD })).await.0, 401, "locked");
+    ask(&c, "POST", "/unlock", json!({ "password": PASSWORD })).await;
+    assert_eq!(ask(&c, "POST", "/device/key", json!({ "current": "wrong password here" })).await.1["code"], "BAD_PASSWORD");
+    let (_, v) = ask(&c, "POST", "/device/key", json!({ "current": PASSWORD })).await;
+    assert_eq!(v["id"], id.as_str());
+    let key = v["key"].clone();
+
+    // Sleep locks, unless that's switched off.
+    ask(&c, "PUT", "/settings", json!({ "lockOnSleep": false })).await;
+    assert_eq!(ask(&c, "POST", "/device/sleep", Value::Null).await.1["locked"], false);
+    assert_eq!(ask(&c, "GET", "/entries", Value::Null).await.0, 200);
+    ask(&c, "PUT", "/settings", json!({ "lockOnSleep": true })).await;
+    assert_eq!(ask(&c, "POST", "/device/sleep", Value::Null).await.1["locked"], true);
+    assert_eq!(ask(&c, "GET", "/entries", Value::Null).await.1["code"], "LOCKED");
+
+    assert_eq!(ask(&c, "POST", "/device/unlock", json!({ "id": "another vault", "key": key })).await.1["code"], "TOUCH_ID_STALE");
+    let (s, v) = ask(&c, "POST", "/device/unlock", json!({ "id": id, "key": key })).await;
+    assert_eq!((s, &v["unlocked"]), (200, &json!(true)));
+    assert!(v.get("sessionToken").is_none());
+    assert_eq!(ask(&c, "GET", "/entries", Value::Null).await.0, 200);
+
+    // A new password makes a new vault key: the old one no longer fits.
+    let (s, _) = ask(&c, "POST", "/account/change-password", json!({ "current": PASSWORD, "next": "fresh lantern orbit 77 meadow", "type": "password" })).await;
+    assert_eq!(s, 200);
+    ask(&c, "POST", "/lock", Value::Null).await;
+    assert_eq!(ask(&c, "POST", "/device/unlock", json!({ "id": id, "key": key })).await.1["code"], "TOUCH_ID_STALE");
+
+    // None of it over HTTP.
+    let router = outside(&c.app, PORT, Arc::new(|_: &str| {}));
+    for path in ["/api/device/id", "/api/device/unlock", "/api/device/key", "/device/key"] {
+        let r = Request::builder().method("POST").uri(path).header("host", format!("127.0.0.1:{PORT}")).header("x-keys-request", "1").header("origin", format!("http://127.0.0.1:{PORT}")).header("sec-fetch-site", "same-origin").header("content-type", "application/json");
+        let res = router.clone().oneshot(r.body(Body::from("{}")).unwrap()).await.unwrap();
+        assert!(res.status().as_u16() >= 400, "{path}: {}", res.status());
+    }
+}

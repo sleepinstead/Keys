@@ -207,7 +207,7 @@ test('website icons: candidates, private addresses and stored-icon validation', 
   assert.equal(sanitizeEntryInput({ ...input, icon: 'none' }).icon, 'none', "'none' keeps the letter");
   assert.equal(sanitizeEntryInput({ ...input, icon: 'tint:blue' }).icon, 'tint:blue', 'coloured letter tile');
   assert.throws(() => sanitizeEntryInput({ ...input, icon: 'tint:chartreuse' }), HttpError);
-  assert.deepEqual(DEFAULT_SETTINGS.hideIcons, { login: false, note: true, apiKey: true, recovery: true });
+  assert.deepEqual(DEFAULT_SETTINGS.hideIcons, { login: false, note: true, apiKey: true, recovery: true, card: true, identity: true });
   assert.equal(sanitizeSettings({ hideIcons: { note: false, bogus: true } }).hideIcons.note, false);
   assert.equal(sanitizeSettings({ hideLoginIcons: true }).hideIcons.login, true, 'old switch still read');
 });

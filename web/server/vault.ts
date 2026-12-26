@@ -15,28 +15,42 @@ import {
 } from './crypto.ts';
 import { HttpError, sanitizeSettings } from './validate.ts';
 import { DEFAULT_SETTINGS, isShortCredential } from '../shared/types.ts';
-import type { Category, CategoryColor, Credential, Entry, EntryData, EntryInput, EntrySummary, Settings, TrashedEntry } from '../shared/types.ts';
+import { MAX_FILE_BYTES, MAX_FILES } from '../shared/types.ts';
+import { detailSubtitle } from '../shared/details.ts';
+import type { Category, CategoryColor, Credential, Entry as PublicEntry, EntryData as PublicData, EntryInput, EntrySummary, Passkey, Settings, TrashedEntry } from '../shared/types.ts';
+
+/** On disk a passkey includes its private key; `publicEntry` leaves it out for the app. */
+export type EntryData = Omit<PublicData, 'passkeys'> & { passkeys: Passkey[] };
+export type Entry = Omit<PublicEntry, 'passkeys'> & { passkeys: Passkey[] };
+export const publicEntry = (e: Entry): PublicEntry => ({
+  ...e,
+  passkeys: e.passkeys.map(({ credentialId, rpId, userName, userDisplayName, createdAt }) => ({ credentialId, rpId, userName, userDisplayName, createdAt })),
+});
 
 // These labels keep the app's original name on purpose: they are authenticated into every
 // ciphertext already on disk, so renaming them would make existing vaults undecryptable.
 const DEK_AAD = 'vaultx:dek:v1';
 const PIN_AAD = 'vaultx:pin:v1';
+const RECOVERY_AAD = 'vaultx:recovery:v1';
+export const fileAad = (id: string) => `vaultx:file:${id}`;
 export const entryAad = (id: string) => `vaultx:entry:${id}`;
 export const categoryAad = (id: string) => `vaultx:category:${id}`;
 
 const HISTORY_LIMIT = 20;
+const NEW_FIELDS = { totp: '', urls: [], details: {} };
 
 /** What the list shows: no password, notes or history. */
 const summary = (e: Entry): EntrySummary => ({
   id: e.id,
   type: e.type,
   title: e.title,
-  username: e.username,
+  username: detailSubtitle(e.type, e.details) || e.username,
   url: e.url,
   categoryId: e.categoryId,
   favorite: e.favorite,
   icon: e.icon,
   hasPassword: e.password.length > 0,
+  hasTotp: e.totp.length > 0,
   createdAt: e.createdAt,
   updatedAt: e.updatedAt,
 });
@@ -51,7 +65,20 @@ export interface EntryExtras {
   createdAt?: number;
   passwordUpdatedAt?: number;
   history?: EntryData['history'];
+  passkeys?: Passkey[];
+  files?: { name: string; data: Buffer }[];
 }
+
+const RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no I, O, 0 or 1
+
+/** 32 characters of 32 kinds: 160 random bits, in groups of four. */
+function newRecoveryKey(): string {
+  const chars = [...crypto.randomBytes(32)].map((b) => RECOVERY_ALPHABET[b % 32]).join('');
+  return chars.match(/.{4}/g)!.join('-');
+}
+
+/** Typed from paper: spaces, dashes and case don't matter. */
+const cleanRecoveryKey = (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 /**
  * Owns the key hierarchy and encrypted records.
@@ -208,11 +235,25 @@ export class Vault {
    * password can't open anything written afterwards. Returns the new key (the caller owns it).
    */
   async changePassword(current: string, next: string, credential: Credential = { type: 'password' }): Promise<Buffer> {
+    return this.replaceCredential(() => this.unwrap(current), next, credential);
+  }
+
+  /** Forgot the password: the emergency kit's key opens the vault, once, to set a new one. */
+  async recover(recoveryKey: string, next: string, credential: Credential): Promise<Buffer> {
+    if (!this.hasRecoveryKit()) throw new HttpError(409, 'This vault has no emergency kit', 'NO_RECOVERY_KIT');
+    return this.replaceCredential(() => this.unwrapWithRecoveryKey(recoveryKey), next, credential, 'That recovery key is incorrect');
+  }
+
+  private async replaceCredential(open: () => Promise<Buffer | null>, next: string, credential: Credential, wrong?: string): Promise<Buffer> {
     const store = this.store;
     const previousWrapped = store.getMeta('wrapped_key');
     return this.oneGuessAtATime(async () => {
-      const oldDek = await this.unwrap(current);
+      const oldDek = await open();
       if (!oldDek) {
+        if (wrong) {
+          this.recordFailure();
+          throw new HttpError(401, wrong, 'BAD_PASSWORD');
+        }
         const type = this.credential().type;
         if (type === 'none') throw new HttpError(400, 'This database could not be opened');
         this.recordFailure();
@@ -245,6 +286,19 @@ export class Vault {
               }
             }
           }
+          for (const id of store.fileIds()) {
+            const row = store.getFile(id)!;
+            let plain: Buffer;
+            try {
+              plain = decrypt(oldDek, row.blob, fileAad(id));
+            } catch (err) {
+              if (!(err instanceof DecryptionError)) throw err;
+              continue;
+            }
+            store.putFile({ ...row, blob: encrypt(dek, plain, fileAad(id)) });
+            plain.fill(0);
+          }
+          store.deleteMeta('recovery'); // the kit opened the old key only: a new one has to be made
           const pin = credential.type === 'password' ? this.readPin(oldDek) : null;
           if (pin) this.savePin(dek, pin);
           else store.deleteMeta('pin');
@@ -262,6 +316,46 @@ export class Vault {
         oldDek.fill(0);
       }
     });
+  }
+
+  // ------------------------------------------------------- emergency kit
+
+  hasRecoveryKit(): boolean {
+    return this.store.getMeta('recovery') !== null;
+  }
+
+  /** Makes a new recovery key (replacing any older one). It is shown once and never stored. */
+  async createRecoveryKey(dekNow: () => Buffer): Promise<string> {
+    const store = this.store;
+    const wrappedBefore = store.getMeta('wrapped_key');
+    const text = newRecoveryKey();
+    const kdf = newKdfParams();
+    const kek = await deriveKey(cleanRecoveryKey(text), kdf);
+    try {
+      const dek = dekNow(); // the vault may have locked meanwhile
+      this.assertSameVault(store, wrappedBefore);
+      store.setMeta('recovery', JSON.stringify({ kdf, wrapped: encrypt(kek, dek, RECOVERY_AAD).toString('base64') }));
+      return text;
+    } finally {
+      kek.fill(0);
+    }
+  }
+
+  private async unwrapWithRecoveryKey(key: string): Promise<Buffer | null> {
+    const store = this.store;
+    const wrappedBefore = store.getMeta('wrapped_key');
+    const { kdf, wrapped } = JSON.parse(store.getMeta('recovery')!) as { kdf: unknown; wrapped: string };
+    if (!isValidKdf(kdf)) throw new HttpError(400, 'This database has invalid key settings');
+    const kek = await deriveKey(cleanRecoveryKey(key), kdf);
+    try {
+      this.assertSameVault(store, wrappedBefore);
+      return decrypt(kek, Buffer.from(wrapped, 'base64'), RECOVERY_AAD);
+    } catch (err) {
+      if (err instanceof DecryptionError) return null;
+      throw err;
+    } finally {
+      kek.fill(0);
+    }
   }
 
   // ----------------------------------------------------------------- PIN
@@ -311,8 +405,9 @@ export class Vault {
 
   private readEntry(key: Buffer, row: Row): Entry {
     const data = decryptJson<EntryData>(key, row.blob, entryAad(row.id));
-    // Items saved before icons existed have no icon field.
-    return { ...data, icon: data.icon ?? '', id: row.id, createdAt: row.created_at, updatedAt: row.updated_at, revision: entryRevision(row) };
+    // Fields older versions didn't have yet.
+    const older = { icon: data.icon ?? '', totp: data.totp ?? '', urls: data.urls ?? [], details: data.details ?? {}, attachments: data.attachments ?? [], passkeys: data.passkeys ?? [] };
+    return { ...data, ...older, id: row.id, createdAt: row.created_at, updatedAt: row.updated_at, revision: entryRevision(row) };
   }
 
   /** Live items only: anything in Recently deleted is left out everywhere except the bin itself. */
@@ -368,6 +463,7 @@ export class Vault {
       for (const id of ids) {
         if (!this.store.get('entries', id)?.deleted_at) throw new HttpError(404, 'That item isn’t in Recently deleted');
         this.store.delete('entries', id);
+        for (const file of this.store.fileIds(id)) this.store.deleteFile(file);
       }
       this.store.rememberPurged(ids);
     });
@@ -388,10 +484,13 @@ export class Vault {
     const id = extras.id ?? randomId();
     const now = Date.now();
     const data: EntryData = {
+      ...NEW_FIELDS,
       ...input,
       categoryId: this.checkCategory(input.categoryId),
       passwordUpdatedAt: extras.passwordUpdatedAt ?? now,
       history: (extras.history ?? []).slice(0, HISTORY_LIMIT),
+      attachments: (extras.files ?? []).map((f) => this.storeFile(key, id, f.name, f.data)),
+      passkeys: extras.passkeys ?? [],
       breach: null,
     };
     const createdAt = extras.createdAt ?? now;
@@ -413,16 +512,19 @@ export class Vault {
         ? [{ password: existing.password, changedAt: now }, ...existing.history].slice(0, HISTORY_LIMIT)
         : existing.history;
     const data: EntryData = {
+      ...NEW_FIELDS,
       ...input,
       categoryId: this.checkCategory(input.categoryId),
       passwordUpdatedAt: passwordChanged ? now : existing.passwordUpdatedAt,
       history,
+      attachments: existing.attachments,
+      passkeys: existing.passkeys,
       breach: passwordChanged ? null : existing.breach,
       // Kept: its key says whether it still applies, so a stale one is simply re-rated.
       ...(existing.strength ? { strength: existing.strength } : {}),
     };
     // Starring or filing an item isn't editing it: "Last edited" and the Recent order stay put.
-    const strip = ({ favorite: _f, categoryId: _c, ...rest }: EntryData) => JSON.stringify(rest);
+    const strip = ({ favorite: _f, categoryId: _c, ...rest }: EntryData) => JSON.stringify(Object.entries(rest).sort(([a], [b]) => (a < b ? -1 : 1)));
     const { id: _id, createdAt: _cr, updatedAt: _up, revision: _rv, ...before } = existing;
     const updatedAt = strip(before) === strip(data) ? existing.updatedAt : now;
     const revision = Math.max(now, existing.revision + 1);
@@ -437,6 +539,42 @@ export class Vault {
     const { id: _id, createdAt: _c, updatedAt: _u, revision, ...data } = this.readEntry(key, row);
     if (onlyIf && !onlyIf(data)) return;
     this.store.update('entries', id, encryptJson(key, { ...data, ...patch }, entryAad(id)), row.updated_at, userChange ? Math.max(Date.now(), revision + 1) : undefined);
+  }
+
+  // ------------------------------------------------------ attached files
+
+  private storeFile(key: Buffer, entryId: string, name: string, data: Buffer) {
+    const id = randomId();
+    const createdAt = Date.now();
+    this.store.putFile({ id, entry_id: entryId, blob: encrypt(key, data, fileAad(id)), created_at: createdAt });
+    return { id, name, size: data.length, createdAt };
+  }
+
+  addFile(key: Buffer, id: string, name: string, data: Buffer): Entry {
+    if (data.length > MAX_FILE_BYTES) throw new HttpError(413, 'That file is too large (max 10 MB)');
+    this.store.transaction(() => {
+      const { attachments } = this.getEntry(key, id);
+      if (attachments.length >= MAX_FILES) throw new HttpError(400, `An item can have up to ${MAX_FILES} files`);
+      this.patchEntryData(key, id, { attachments: [...attachments, this.storeFile(key, id, name, data)] }, undefined, true);
+    });
+    return this.getEntry(key, id);
+  }
+
+  readFile(key: Buffer, id: string, fileId: string): { name: string; data: Buffer } {
+    const meta = this.getEntry(key, id).attachments.find((a) => a.id === fileId);
+    const row = meta && this.store.getFile(fileId);
+    if (!meta || !row) throw new HttpError(404, 'That file isn’t here any more');
+    return { name: meta.name, data: decrypt(key, row.blob, fileAad(fileId)) };
+  }
+
+  removeFile(key: Buffer, id: string, fileId: string): Entry {
+    this.store.transaction(() => {
+      const { attachments } = this.getEntry(key, id);
+      if (!attachments.some((a) => a.id === fileId)) throw new HttpError(404, 'That file isn’t here any more');
+      this.patchEntryData(key, id, { attachments: attachments.filter((a) => a.id !== fileId) }, undefined, true);
+      this.store.deleteFile(fileId);
+    });
+    return this.getEntry(key, id);
   }
 
   clearHistory(key: Buffer, id: string): Entry {

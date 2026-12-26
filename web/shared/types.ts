@@ -2,9 +2,37 @@
 import { DEFAULT_GENERATOR_OPTIONS } from './generator.ts';
 import type { GeneratorOptions } from './generator.ts';
 
-export type EntryType = 'login' | 'note' | 'apiKey' | 'recovery';
+export type EntryType = 'login' | 'note' | 'apiKey' | 'recovery' | 'card' | 'identity';
 
-export const ENTRY_TYPES: readonly EntryType[] = ['login', 'note', 'apiKey', 'recovery'];
+export const ENTRY_TYPES: readonly EntryType[] = ['login', 'note', 'apiKey', 'recovery', 'card', 'identity'];
+
+/** A file kept with an item. Its contents are a separate encrypted row. */
+export interface Attachment {
+  id: string;
+  name: string;
+  size: number;
+  createdAt: number;
+}
+
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+export const MAX_FILES = 10;
+export const MAX_WEBSITES = 20;
+
+/** A passkey as the app sees it. The private key never leaves the server except in a backup. */
+export interface PasskeyInfo {
+  credentialId: string;
+  rpId: string;
+  userName: string;
+  userDisplayName: string;
+  createdAt: number;
+}
+
+export interface Passkey extends PasskeyInfo {
+  /** base64url */
+  userHandle: string;
+  /** PKCS#8, base64. */
+  privateKey: string;
+}
 
 export interface CustomField {
   id: string;
@@ -43,6 +71,15 @@ export interface EntryData {
    */
   icon: string;
   customFields: CustomField[];
+  /** Two-factor key: an otpauth:// link or the bare base32 secret (see totp.ts). */
+  totp: string;
+  /** Other websites this login also works on; `url` is the main one. */
+  urls: string[];
+  /** A card's or identity's fields (see details.ts). */
+  details: Record<string, string>;
+  /** Managed by their own requests, never by saving the item. */
+  attachments: Attachment[];
+  passkeys: PasskeyInfo[];
   passwordUpdatedAt: number;
   history: PasswordHistoryItem[];
   breach: BreachResult | null;
@@ -63,7 +100,7 @@ export interface Entry extends EntryData {
 /** Fields the client may send when creating or updating an entry. */
 export type EntryInput = Pick<
   EntryData,
-  'type' | 'title' | 'username' | 'password' | 'url' | 'notes' | 'codes' | 'categoryId' | 'favorite' | 'icon' | 'customFields'
+  'type' | 'title' | 'username' | 'password' | 'url' | 'notes' | 'codes' | 'categoryId' | 'favorite' | 'icon' | 'customFields' | 'totp' | 'urls' | 'details'
 >;
 
 /** List view of an entry: no secrets. */
@@ -77,6 +114,7 @@ export interface EntrySummary {
   favorite: boolean;
   icon: string;
   hasPassword: boolean;
+  hasTotp: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -131,6 +169,8 @@ export interface Settings {
   breachCheckEnabled: boolean;
   /** Lock as soon as the Keys tab is hidden for this many seconds. 0 disables. */
   lockOnHiddenSeconds: number;
+  /** Mac app: lock when the Mac sleeps or its screen locks. */
+  lockOnSleep: boolean;
   /** Last-used password generator options. */
   generator: GeneratorOptions;
   /** Colour theme. Not secret, so it's also shown on the lock screen. */
@@ -154,9 +194,10 @@ export const DEFAULT_SETTINGS: Settings = {
   outdatedDays: 365,
   breachCheckEnabled: false,
   lockOnHiddenSeconds: 0,
+  lockOnSleep: true,
   generator: DEFAULT_GENERATOR_OPTIONS,
   appearance: 'system',
-  hideIcons: { login: false, note: true, apiKey: true, recovery: true },
+  hideIcons: { login: false, note: true, apiKey: true, recovery: true, card: true, identity: true },
   categoriesEnabled: true,
 };
 
@@ -171,6 +212,13 @@ export interface StorageInfo {
   size: number | null;
   /** The server can open a native file dialog (macOS and Windows). */
   canBrowse: boolean;
+}
+
+/** A copy of the database Keys made by itself, on this computer. */
+export interface AutoBackup {
+  name: string;
+  createdAt: number;
+  size: number;
 }
 
 /** Another computer with the same database file open (through a synced folder). */
@@ -211,6 +259,8 @@ export interface VaultStatus {
   credential: Credential;
   /** This computer opens the vault without asking for the PIN or password. */
   autoUnlock: boolean;
+  /** A recovery key from an emergency kit opens this vault. */
+  recoveryKit: boolean;
 }
 
 /** How the vault opens: with a master password, a PIN, or no credential. */

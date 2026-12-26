@@ -7,7 +7,7 @@
 //! quick and runs while the caller holds the app lock.
 
 use crate::crypto::{decrypt, decrypt_json, encrypt, encrypt_json, random_bytes, random_id, DecryptionError, KdfParams, Key, KEY_BYTES};
-use crate::db::{entry_revision, Row, Store, Table};
+use crate::db::{entry_revision, FileRow, Row, Store, Table};
 use crate::error::{HttpError, Result};
 use crate::types::*;
 use crate::util::now_ms;
@@ -19,6 +19,10 @@ use zeroize::Zeroizing;
 // The app's original name, authenticated into every ciphertext on disk: never change these.
 pub const DEK_AAD: &str = "vaultx:dek:v1";
 const PIN_AAD: &str = "vaultx:pin:v1";
+const RECOVERY_AAD: &str = "vaultx:recovery:v1";
+pub fn file_aad(id: &str) -> String {
+    format!("vaultx:file:{id}")
+}
 pub fn entry_aad(id: &str) -> String {
     format!("vaultx:entry:{id}")
 }
@@ -138,6 +142,13 @@ pub fn change_password_commit(
                 s.update(table, &row.id, &encrypt(&dek, &plain, &aad)?, row.updated_at, None)?;
             }
         }
+        for id in s.file_ids(None)? {
+            let Some(mut row) = s.get_file(&id)? else { continue };
+            let Ok(plain) = decrypt(old_dek, &row.blob, &file_aad(&id)) else { continue };
+            row.blob = encrypt(&dek, &plain, &file_aad(&id))?;
+            s.put_file(&row)?;
+        }
+        s.delete_meta("recovery")?; // the kit opened the old key only: a new one has to be made
         let pin = if cred == Credential::Password { read_pin(s, old_dek)? } else { None };
         match pin {
             Some(pin) => save_pin(s, &dek, &pin)?,
@@ -150,6 +161,87 @@ pub fn change_password_commit(
         Ok(())
     })?;
     Ok(dek)
+}
+
+// ------------------------------------------------------- emergency kit
+
+const RECOVERY_ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no I, O, 0 or 1
+
+pub fn has_recovery_kit(store: &mut Store) -> Result<bool> {
+    Ok(store.get_meta("recovery")?.is_some())
+}
+
+/// 32 characters of 32 kinds: 160 random bits, in groups of four.
+pub fn new_recovery_key() -> String {
+    let chars: Vec<char> = random_bytes(32).iter().map(|b| RECOVERY_ALPHABET[(b % 32) as usize] as char).collect();
+    chars.chunks(4).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-")
+}
+
+/// Typed from paper: spaces, dashes and case don't matter.
+pub fn clean_recovery_key(raw: &str) -> String {
+    raw.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect()
+}
+
+/// Saves a new recovery key (replacing any older one). `kek` was derived from it with `kdf`.
+pub fn save_recovery(store: &mut Store, dek: &[u8], kdf: &KdfParams, kek: &[u8]) -> Result<()> {
+    let wrapped = STANDARD.encode(encrypt(kek, dek, RECOVERY_AAD)?);
+    store.set_meta("recovery", &serde_json::json!({ "kdf": kdf, "wrapped": wrapped }).to_string())
+}
+
+pub fn read_recovery(store: &mut Store) -> Result<(KdfParams, String)> {
+    let raw = store.get_meta("recovery")?.ok_or_else(|| HttpError::coded(409, "This vault has no emergency kit", "NO_RECOVERY_KIT"))?;
+    let v: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    let kdf = crate::crypto::kdf_from_value(&v["kdf"]).ok_or_else(|| HttpError::new(400, "This database has invalid key settings"))?;
+    Ok((kdf, v["wrapped"].as_str().unwrap_or("").to_string()))
+}
+
+pub fn unwrap_recovery(kek: &[u8], wrapped: &str) -> Option<Key> {
+    decrypt(kek, &crate::crypto::b64_lenient(wrapped), RECOVERY_AAD).ok()
+}
+
+// ------------------------------------------------------ attached files
+
+fn store_file(store: &mut Store, key: &[u8], entry_id: &str, name: &str, data: &[u8]) -> Result<Attachment> {
+    let id = random_id();
+    let created_at = now_ms();
+    let blob = encrypt(key, data, &file_aad(&id))?;
+    store.put_file(&FileRow { id: id.clone(), entry_id: entry_id.into(), blob, created_at })?;
+    Ok(Attachment { id, name: name.into(), size: data.len() as i64, created_at })
+}
+
+pub fn add_file(store: &mut Store, key: &[u8], id: &str, name: &str, data: &[u8]) -> Result<Entry> {
+    if data.len() > MAX_FILE_BYTES {
+        return Err(HttpError::new(413, "That file is too large (max 10 MB)"));
+    }
+    store.transaction(|s| {
+        if get_entry(s, key, id)?.data.attachments.len() >= MAX_FILES {
+            return Err(HttpError::new(400, format!("An item can have up to {MAX_FILES} files")));
+        }
+        let file = store_file(s, key, id, name, data)?;
+        patch_entry(s, key, id, |d| d.attachments.push(file), None, true)?;
+        get_entry(s, key, id)
+    })
+}
+
+fn no_file() -> HttpError {
+    HttpError::new(404, "That file isn’t here any more")
+}
+
+pub fn read_file(store: &mut Store, key: &[u8], id: &str, file_id: &str) -> Result<(String, Zeroizing<Vec<u8>>)> {
+    let meta = get_entry(store, key, id)?.data.attachments.into_iter().find(|a| a.id == file_id).ok_or_else(no_file)?;
+    let row = store.get_file(file_id)?.ok_or_else(no_file)?;
+    Ok((meta.name, decrypt(key, &row.blob, &file_aad(file_id))?))
+}
+
+pub fn remove_file(store: &mut Store, key: &[u8], id: &str, file_id: &str) -> Result<Entry> {
+    store.transaction(|s| {
+        if !get_entry(s, key, id)?.data.attachments.iter().any(|a| a.id == file_id) {
+            return Err(no_file());
+        }
+        patch_entry(s, key, id, |d| d.attachments.retain(|a| a.id != file_id), None, true)?;
+        s.delete_file(file_id)?;
+        get_entry(s, key, id)
+    })
 }
 
 // ----------------------------------------------------------------- PIN
@@ -264,6 +356,9 @@ pub fn purge_entries(store: &mut Store, ids: &[String]) -> Result<()> {
                 return Err(HttpError::new(404, "That item isn’t in Recently deleted"));
             }
             s.delete(Table::Entries, id)?;
+            for file in s.file_ids(Some(id))? {
+                s.delete_file(&file)?;
+            }
         }
         s.remember_purged(ids)
     })
@@ -288,6 +383,8 @@ pub struct EntryExtras {
     pub created_at: Option<i64>,
     pub password_updated_at: Option<i64>,
     pub history: Vec<HistoryItem>,
+    pub passkeys: Vec<Passkey>,
+    pub files: Vec<(String, Vec<u8>)>,
 }
 
 pub fn create_entry(store: &mut Store, key: &[u8], input: EntryInput, extras: EntryExtras) -> Result<Entry> {
@@ -297,6 +394,10 @@ pub fn create_entry(store: &mut Store, key: &[u8], input: EntryInput, extras: En
     data.category_id = check_category(store, data.category_id.take())?;
     data.password_updated_at = extras.password_updated_at.unwrap_or(now);
     data.history = extras.history.into_iter().take(HISTORY_LIMIT).collect();
+    data.passkeys = extras.passkeys;
+    for (name, file) in &extras.files {
+        data.attachments.push(store_file(store, key, &id, name, file)?);
+    }
     data.breach = None;
     let created_at = extras.created_at.unwrap_or(now);
     store.insert(Table::Entries, &Row {
@@ -330,6 +431,8 @@ pub fn update_entry(store: &mut Store, key: &[u8], id: &str, input: EntryInput) 
     data.breach = if password_changed { None } else { old.breach.clone() };
     data.strength = old.strength.clone();
     data.extra = old.extra.clone();
+    data.attachments = old.attachments.clone();
+    data.passkeys = old.passkeys.clone();
     // Starring or filing an item isn't editing it: "Last edited" stays put.
     let strip = |d: &EntryData| {
         let mut d = d.clone();

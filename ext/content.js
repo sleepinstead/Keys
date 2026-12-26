@@ -2,10 +2,13 @@
 //
 // When you focus a login field, this asks Keys (through the extension) for logins saved for this
 // site, by name and username only, and offers them under the field. A password reaches the page
-// only after a real click (or Enter) on one of them. Top frame only, and never on Keys itself.
+// only after a real click (or Enter) on one of them. The same goes for two-factor codes, cards,
+// addresses and passkeys. Each embedded frame gets its own copy, which only sees its own site's logins.
+// Never on Keys itself.
 
 (() => {
-  if (window.top !== window || window.origin === 'null') return; // top frame only; never in sandboxed documents
+  if (window.origin === 'null') return; // never in sandboxed documents
+  const TOP = window.top === window;
   if (document.querySelector('meta[name="application-name"][content="Keys"]')) return;
 
   // After the extension is reloaded or updated, the copy already in a page is cut off from it.
@@ -28,6 +31,8 @@
   let menuEl = null;
   let follow = null; // keeps the menu beside its field while open
   let filling = false; // our own focus moves while filling mustn't reopen the menu
+  let forced = false; // opened from the right-click menu or the shortcut: any text field will do
+  let clicked = null; // the field last right-clicked
   let cache = null; // { at, result }: only an unlocked answer is reused, briefly
   let shownAt = 0; // clicks right after a menu or prompt appears are ignored (a page could time a decoy over it)
   const typed = new WeakMap(); // field → the value the person last typed into it themselves
@@ -93,11 +98,160 @@
     return !strict || passwordsIn(scopeOf(i)).length > 0;
   }
 
+  const hintOf = (i) => `${i.name} ${i.id} ${i.placeholder ?? ''} ${i.getAttribute('aria-label') ?? ''} ${i.labels?.[0]?.textContent ?? ''}`.toLowerCase();
+
+  /** A box for a two-factor code (not a card's security code). */
+  function isOtp(i) {
+    if (!(i instanceof HTMLInputElement) || !['text', 'tel', 'number', 'password', ''].includes(typeOf(i))) return false;
+    if (autoOf(i).includes('one-time-code')) return true;
+    if (/\bcc-/.test(autoOf(i)) || /cvv|cvc|csc|card/.test(hintOf(i))) return false;
+    if (/(^|[^a-z])(otp|totp|2fa|mfa)|two.?factor|(security|verification|authenticat\w*|6.?digit).?code/.test(hintOf(i))) return true;
+    return /^(code|token|passcode)$/i.test(i.name || i.id) && (i.inputMode === 'numeric' || (i.maxLength >= 4 && i.maxLength <= 8));
+  }
+
+  /** Puts a code in, one digit per box where the site splits it up. */
+  function fillCode(first, code) {
+    const boxes = first.maxLength === 1 ? inputsIn(scopeOf(first)).filter((i) => i.maxLength === 1 && typeOf(i) === typeOf(first)) : [];
+    if (boxes.length === code.length) boxes.forEach((b, n) => setValue(b, code[n]));
+    else setValue(first, code);
+  }
+
+  // ---- cards and addresses
+
+  const AUTO = {
+    'cc-name': ['card', 'holder'], 'cc-number': ['card', 'number'], 'cc-exp': ['card', 'expiry'], 'cc-exp-month': ['card', 'month'], 'cc-exp-year': ['card', 'year'], 'cc-csc': ['card', 'cvv'],
+    'given-name': ['identity', 'firstName'], 'family-name': ['identity', 'lastName'], name: ['identity', 'name'], email: ['identity', 'email'], tel: ['identity', 'phone'], organization: ['identity', 'company'],
+    'street-address': ['identity', 'street'], 'address-line1': ['identity', 'address'], 'address-line2': ['identity', 'address2'], 'address-level2': ['identity', 'city'], 'address-level1': ['identity', 'state'],
+    'postal-code': ['identity', 'postcode'], country: ['identity', 'country'], 'country-name': ['identity', 'country'], bday: ['identity', 'birthday'],
+  };
+  // For forms without autocomplete hints. First match wins, so the narrow ones come first.
+  const HINTS = [
+    [/name.{0,6}on.{0,6}card|card.?holder|cc.?name/, 'card', 'holder'],
+    [/card.?(num|no\b)|cc.?num/, 'card', 'number'],
+    [/cvv|cvc|csc|card.*security.?code/, 'card', 'cvv'],
+    [/(exp|cc)\w*.?(month|mm\b)/, 'card', 'month'],
+    [/(exp|cc)\w*.?(year|yy)(?!.*mm)/, 'card', 'year'],
+    [/expir|exp.?date|mm ?\/ ?yy/, 'card', 'expiry'],
+    [/first.?name|given.?name|fname/, 'identity', 'firstName'],
+    [/last.?name|surname|family.?name|lname/, 'identity', 'lastName'],
+    [/e-?mail/, 'identity', 'email'],
+    [/phone|mobile|\btel\b/, 'identity', 'phone'],
+    [/company|organi[sz]ation/, 'identity', 'company'],
+    [/address.?(line)?.?2|apartment|\bapt\b|suite/, 'identity', 'address2'],
+    [/street|address/, 'identity', 'address'],
+    [/\bcity|\btown/, 'identity', 'city'],
+    [/post.?code|postal|\bzip/, 'identity', 'postcode'],
+    [/\bstate\b|province|region|county/, 'identity', 'state'],
+    [/country/, 'identity', 'country'],
+    [/full.?name|your.?name/, 'identity', 'name'],
+  ];
+  /** Which part of a card or an address a field wants, as [type, key]. */
+  function walletKey(i) {
+    const select = i instanceof HTMLSelectElement;
+    if (!select && !(i instanceof HTMLTextAreaElement) && !(i instanceof HTMLInputElement && ['text', 'email', 'tel', 'number', 'password', 'month', 'date', ''].includes(typeOf(i)))) return null;
+    const auto = autoOf(i).split(/\s+/).findLast((t) => Object.hasOwn(AUTO, t));
+    if (auto) return AUTO[auto];
+    if (/username|password|one-time-code/.test(autoOf(i))) return null;
+    const hint = hintOf(i).replace(/_/g, ' ');
+    const found = HINTS.find(([re]) => re.test(hint));
+    // A password box is only ever a card's code or number, never part of an address.
+    return !found || (typeOf(i) === 'password' && found[1] !== 'card') ? null : [found[1], found[2]];
+  }
+  /** Laid out somewhere the person can reach, scrolling if needed: never a field a page tucked away to collect more. */
+  const reachable = (i) => {
+    if (i.disabled || i.readOnly || !visible(i)) return false;
+    const r = i.getBoundingClientRect();
+    if (r.right + scrollX <= 0 || r.bottom + scrollY <= 0 || r.width < 8 || r.height < 8) return false;
+    for (let n = i.parentElement ?? i.getRootNode().host; n; n = n.parentElement ?? n.getRootNode().host) {
+      const s = getComputedStyle(n);
+      const b = n.getBoundingClientRect();
+      if (Number(s.opacity) <= 0.05 || (s.overflow !== 'visible' && (b.width < 2 || b.height < 2))) return false;
+    }
+    return true;
+  };
+  const walletFields = (scope, type) =>
+    [...scope.querySelectorAll('input, select, textarea')].map((el) => ({ el, key: walletKey(el) })).filter(({ el, key }) => key?.[0] === type && reachable(el));
+
+  /** A checkout or address form's field: one card field is enough; an address form has at least three of its parts. */
+  function walletKind(el) {
+    if (!isSecureContext) return null;
+    const type = walletKey(el)?.[0];
+    if (type === 'card') return 'card';
+    if (type !== 'identity') return null;
+    const keys = new Set(walletFields(scopeOf(el), 'identity').map((f) => f.key[1]));
+    return keys.size >= 3 && ['address', 'street', 'postcode', 'city', 'lastName'].some((k) => keys.has(k)) ? 'identity' : null;
+  }
+
+  /** Picks the option that means `wanted`, by its value or its text. */
+  function choose(select, wanted) {
+    const same = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+    const option = [...select.options].find((o) => wanted.some((w) => same(o.value, w) || same(o.text, w))) ?? [...select.options].find((o) => wanted.some((w) => w.length > 2 && o.text.toLowerCase().includes(w.toLowerCase())));
+    if (!option) return;
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, option.value);
+    select.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function walletValue(key, d, el) {
+    const [, mm, yy] = /^(\d{2})\/(\d{2})$/.exec(d.expiry ?? '') ?? [];
+    const name = [d.firstName, d.lastName].filter(Boolean).join(' ');
+    switch (key) {
+      case 'number':
+        return (d.number ?? '').replace(/\D/g, '');
+      case 'month':
+        return mm && (el instanceof HTMLSelectElement ? [mm, String(Number(mm)), new Date(2000, mm - 1).toLocaleString('en', { month: 'long' })] : mm);
+      case 'year':
+        return yy && (el instanceof HTMLSelectElement ? [`20${yy}`, yy] : el.maxLength === 2 || /(^|[^y])yy([^y]|$)/i.test(el.placeholder) ? yy : `20${yy}`);
+      case 'expiry':
+        if (!mm) return d.expiry;
+        return typeOf(el) === 'month' ? `20${yy}-${mm}` : /yyyy/i.test(el.placeholder) || el.maxLength === 7 ? `${mm}/20${yy}` : el.maxLength === 4 ? mm + yy : `${mm}/${yy}`;
+      case 'name':
+        return name;
+      case 'street':
+        return [d.address, d.address2].filter(Boolean).join(el instanceof HTMLTextAreaElement ? '\n' : ', ');
+      case 'country': {
+        if (!(el instanceof HTMLSelectElement) || !d.country) return d.country;
+        const names = new Intl.DisplayNames(['en'], { type: 'region' });
+        const code = [...el.options].map((o) => o.value).find((v) => /^[A-Z]{2}$/i.test(v) && names.of(v.toUpperCase())?.toLowerCase() === d.country.toLowerCase());
+        return [d.country, ...(code ? [code] : [])];
+      }
+      default:
+        return d[key];
+    }
+  }
+
+  /** Fills the form around `anchor` with a card or a person: only the parts the form asks for. */
+  function fillWallet(anchor, { type, details }) {
+    if (!isSecureContext) return { filled: false };
+    const inPage = (scope) => walletFields(scope, type);
+    const fields = anchor?.isConnected ? inPage(scopeOf(anchor)) : inPage(document);
+    filling = true;
+    let filled = false;
+    try {
+      for (const { el, key } of fields) {
+        const value = walletValue(key[1], details, el);
+        if (!value?.length) continue;
+        if (el instanceof HTMLSelectElement) choose(el, [value].flat());
+        else setValue(el, value);
+        filled = true;
+      }
+      anchor?.focus({ preventScroll: true });
+    } finally {
+      setTimeout(() => (filling = false), 0);
+    }
+    close();
+    return { filled };
+  }
+
   /** Login fields get the menu. Loose ones (an email box on a page with no password yet) only when Keys has a login for the site. */
   function loginKind(el) {
     if (!(el instanceof HTMLInputElement) || el.disabled || el.readOnly || !onScreen(el)) return null;
+    if (isOtp(el)) return 'otp';
+    const wallet = walletKind(el);
+    if (wallet === 'card') return wallet;
     if (isCurrentPassword(el)) return 'strong';
     if (isUsernameField(el, true)) return 'strong';
+    if (wallet) return wallet;
     if (isUsernameField(el, false)) return 'loose';
     return null;
   }
@@ -124,7 +278,7 @@
 
   /** Sets a value the way typing would, so frameworks like React notice it. */
   function setValue(input, value) {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const setter = Object.getOwnPropertyDescriptor((input instanceof HTMLTextAreaElement ? HTMLTextAreaElement : HTMLInputElement).prototype, 'value').set;
     input.focus({ preventScroll: true });
     setter.call(input, value);
     input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -132,7 +286,7 @@
   }
 
   /** Fills the form around `anchor` (or the page's login form, for the popup's Fill button). */
-  function fill(anchor, { username, password }) {
+  function fill(anchor, { username, password, code }) {
     // The site may have re-rendered its form while Keys was answering: use the field in focus now.
     if (anchor && (!anchor.isConnected || !onScreen(anchor))) {
       const now = deepActive();
@@ -140,7 +294,10 @@
     }
     let user = null;
     let pass = null;
-    if (anchor && isCurrentPassword(anchor)) {
+    let otp = null;
+    if (anchor && isOtp(anchor)) {
+      otp = anchor;
+    } else if (anchor && isCurrentPassword(anchor)) {
       pass = anchor;
       user = usernameBefore(anchor);
     } else if (anchor) {
@@ -150,6 +307,8 @@
       pass = passwordsIn(document)[0] ?? null;
       user = pass ? usernameBefore(pass) : (inputsIn(document).find((i) => isUsernameField(i, false)) ?? null);
     }
+    // A code box beside the password, or on its own in the sign-in's next step.
+    if (code) otp ??= inputsIn(pass || user ? scopeOf(pass ?? user) : document).find((i) => isOtp(i) && onScreen(i)) ?? null;
     filling = true;
     try {
       if (user && !onScreen(user)) user = null; // never into a field the person can't see
@@ -157,13 +316,15 @@
       if (user && username) setValue(user, username);
       if (pass && password) setValue(pass, password);
       if (pass) keysFilled.add(pass);
-      (pass ?? user)?.focus({ preventScroll: true });
+      if (otp && code) fillCode(otp, code);
+      else otp = null;
+      (otp ?? pass ?? user)?.focus({ preventScroll: true });
     } finally {
       // Focus events from the moves above arrive synchronously; let them pass before listening again.
       setTimeout(() => (filling = false), 0);
     }
     close();
-    return { filled: Boolean(user || pass) };
+    return { filled: Boolean(user || pass || otp) };
   }
 
   const ask = (msg) =>
@@ -185,7 +346,7 @@
     :host { all: initial !important; position: fixed !important; inset: 0 auto auto 0 !important;
       width: 0 !important; height: 0 !important; overflow: visible !important; margin: 0 !important;
       padding: 0 !important; border: 0 !important; background: none !important; z-index: 2147483647 !important; }
-    .menu { position: fixed; z-index: 2147483647; box-sizing: border-box; width: 300px; padding: 6px;
+    .menu { position: fixed; z-index: 2147483647; box-sizing: border-box; width: min(300px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 6px;
       font: 13.5px/1.4 'Keys Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
       -webkit-font-smoothing: antialiased; color: #0a0a0a; background: #fff; text-align: left;
       border: 1px solid #e7e7e9; border-radius: 16px;
@@ -246,7 +407,8 @@
     const above = window.innerHeight - r.bottom < height + 12 && r.top > height + 12;
     menuEl.toggleAttribute('data-above', above);
     menuEl.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - menuEl.offsetWidth - 8))}px`;
-    menuEl.style.top = `${above ? r.top - height - 6 : r.bottom + 6}px`;
+    // In a short embedded frame the menu may have to cover the field to fit at all.
+    menuEl.style.top = `${Math.max(8, above ? r.top - height - 6 : Math.min(r.bottom + 6, Math.max(8, window.innerHeight - height - 8)))}px`;
   }
 
   function svg(paths) {
@@ -356,7 +518,7 @@
     const list = document.createElement('div');
     list.className = 'list';
     list.setAttribute('role', 'listbox');
-    list.setAttribute('aria-label', 'Logins from Keys');
+    list.setAttribute('aria-label', 'Items from Keys');
     for (const row of rows) {
       const b = option(row);
       wire(b, row.run);
@@ -388,50 +550,76 @@
     follow = setInterval(place, 250); // pages re-render, animate and move fields around
   }
 
+  let walletCache = null;
+  /** What Keys has for a field. An unlocked answer is reused for 10 s; any other only for 2 s ("locked" must clear soon
+   *  after unlocking), which also keeps a page focusing fields in a loop from flooding Keys. */
+  async function lookup(kind) {
+    const wallet = kind === 'card' || kind === 'identity' || kind === 'wallet';
+    const held = wallet ? walletCache : cache;
+    if (held && Date.now() - held.at <= (held.result?.ok && held.result.result.state === 'unlocked' ? 10_000 : 2000)) return held.result;
+    const next = { at: Date.now(), result: await ask({ type: wallet ? 'keys:page-wallet' : 'keys:page-logins' }) };
+    if (wallet) walletCache = next;
+    else cache = next;
+    return next.result;
+  }
+
   async function offer(anchor, kind) {
     const before = anchor.value;
-    // An unlocked answer is reused for 10 s; any other only for 2 s ("locked" must clear soon after
-    // unlocking), which also keeps a page focusing fields in a loop from flooding Keys.
-    if (!cache || Date.now() - cache.at > (cache.result?.ok && cache.result.result.state === 'unlocked' ? 10_000 : 2000)) {
-      cache = { at: Date.now(), result: await ask({ type: 'keys:page-logins' }) };
-    }
+    const result = await lookup(kind);
     if (field !== anchor || deepActive() !== anchor || anchor.value !== before) return;
-    present(anchor, kind, cache.result);
+    present(anchor, kind, result);
   }
 
   function present(anchor, kind, res) {
     if (!res?.ok) return;
-    const { state, logins = [] } = res.result;
-    if (state === 'locked' && kind === 'strong') {
-      show(anchor, [
-        {
-          title: 'Keys is locked',
-          sub: 'Unlock to fill your login',
-          run: () => {
-            close();
-            void ask({ type: 'keys:open-popup' });
-          },
+    const { state, logins = [], items = [] } = res.result;
+    const again = () => {
+      // Locked (or the item changed) since the menu opened: show the current state.
+      cache = walletCache = null;
+      if (deepActive() === anchor) void offer(anchor, kind);
+    };
+    const waiting = kind === 'loose' || kind === 'strong' || forced ? (conditional?.passkeys ?? []) : [];
+    const rows = waiting.map((p) => ({ title: p.title, sub: `Passkey · ${p.username || location.hostname}`, icon: p.icon, run: () => (close(), void conditional?.use(p.credentialId)) }));
+    if (state === 'locked' && ['strong', 'otp', 'card'].includes(kind)) {
+      rows.push({
+        title: 'Keys is locked',
+        sub: kind === 'card' ? 'Unlock to fill a card' : kind === 'otp' ? 'Unlock to fill your code' : 'Unlock to fill your login',
+        run: () => {
+          close();
+          void ask({ type: 'keys:open-popup' });
         },
-      ]);
-    } else if (state === 'unlocked' && logins.length) {
-      show(
-        anchor,
-        logins.map((l) => ({
+      });
+    } else if (state === 'unlocked') {
+      const wanted = kind === 'otp' ? logins.filter((l) => l.hasTotp) : logins;
+      for (const l of wanted) {
+        rows.push({
           title: l.title,
-          sub: l.username || 'No username',
+          sub: kind === 'otp' ? `Two-factor code${l.username ? ` · ${l.username}` : ''}` : l.username || 'No username',
           icon: l.icon,
           run: async () => {
             const res = await ask({ type: 'keys:page-fill', id: l.id });
             if (res?.ok) fill(anchor, res.result);
-            else {
-              // Locked (or the login changed) since the menu opened: show the current state.
-              cache = null;
-              if (deepActive() === anchor) void offer(anchor, kind);
-            }
+            else again();
           },
-        })),
-      );
+        });
+      }
+      for (const w of items.filter((w) => kind === 'wallet' || w.type === kind)) {
+        rows.push({
+          title: w.title,
+          sub: w.subtitle,
+          icon: w.icon,
+          run: async () => {
+            const res = await ask({ type: 'keys:page-wallet-fill', id: w.id });
+            if (res?.ok) fillWallet(anchor, res.result);
+            else again();
+          },
+        });
+      }
+      if (!rows.length && forced) {
+        rows.push({ title: kind === 'wallet' ? 'No cards or identities' : 'No logins for this site', sub: 'Add one in Keys', run: () => (close(), void ask({ type: 'keys:open-app' })) });
+      }
     }
+    if (rows.length) show(anchor, rows);
     // Not connected, Keys not running, or nothing saved here: stay quiet rather than nag.
   }
 
@@ -442,8 +630,54 @@
     if (!byPerson && !(recent && (gesture.tab || gesture.target === el))) return;
     const kind = loginKind(el);
     if (!kind || offering === el) return;
+    forced = false;
     field = offering = el;
     void offer(el, kind).finally(() => (offering = null));
+  }
+
+  /** Opens the menu from the right-click menu or the keyboard shortcut, on the field meant by it. */
+  async function openMenu(what, byClick) {
+    let el = byClick ? clicked : deepActive();
+    if (!(el instanceof HTMLInputElement) || !visible(el) || (!byClick && !loginKind(el))) {
+      if (byClick) return false;
+      el = passwordsIn(document).find(onScreen) ?? inputsIn(document).find((i) => onScreen(i) && isUsernameField(i, false));
+      if (!el) return false;
+    }
+    filling = true;
+    el.focus({ preventScroll: true });
+    setTimeout(() => (filling = false), 0);
+    cache = walletCache = null;
+    forced = true;
+    field = el;
+    await offer(el, what === 'wallet' ? 'wallet' : isOtp(el) ? 'otp' : 'strong');
+    return Boolean(host);
+  }
+
+  /** 20 characters with every kind in them, put in the new-password box and the one that repeats it. */
+  function useNewPassword() {
+    if (!(clicked instanceof HTMLInputElement) || !onScreen(clicked)) return false;
+    const sets = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnopqrstuvwxyz', '23456789', '!@#$%^&*-_=+'];
+    const all = sets.join('');
+    const pick = (from) => {
+      // Values past the last whole multiple would make the first letters likelier: draw again.
+      let n;
+      do n = crypto.getRandomValues(new Uint32Array(1))[0];
+      while (n >= Math.floor(2 ** 32 / from.length) * from.length);
+      return from[n % from.length];
+    };
+    const length = clicked.maxLength > 0 ? Math.max(8, Math.min(20, clicked.maxLength)) : 20;
+    let value;
+    do value = Array.from({ length }, () => pick(all)).join('');
+    while (!sets.every((set) => [...value].some((c) => set.includes(c))));
+    const boxes = isPassword(clicked) ? inputsIn(scopeOf(clicked)).filter((i) => i === clicked || (isPassword(i) && onScreen(i) && !i.value && (autoOf(i).includes('new-password') || /confirm|repeat|again|retype|verify/.test(hintOf(i))))) : [clicked];
+    filling = true;
+    for (const box of boxes) {
+      setValue(box, value);
+      typed.set(box, value); // chosen by the person, so Keys offers to save it when the form is sent
+      keysFilled.delete(box);
+    }
+    setTimeout(() => (filling = false), 0);
+    return true;
   }
 
   // ------------------------------------------------------------------ offer to save
@@ -496,7 +730,7 @@
       const started = Date.now();
       const wait = () => {
         if (!alive() || saveHost) return;
-        if (location.origin + location.pathname !== startPath || !pass.isConnected || !visible(pass)) return showSave(res.result.offer);
+        if (location.origin + location.pathname !== startPath || !pass.isConnected || !visible(pass)) return TOP ? showSave(res.result.offer) : void ask({ type: 'keys:page-raise' });
         if (Date.now() - started < 8000) setTimeout(wait, 400);
       };
       setTimeout(wait, 400);
@@ -732,6 +966,182 @@
     saveTimer = setTimeout(() => saveHost === hostEl && closeSave(), Math.max(0, left));
   }
 
+  // ------------------------------------------------------------------ passkeys
+
+  // passkeys-page.js hands over the page's passkey requests. The page could write the same messages itself:
+  // that gains it nothing, since only the person's click here uses a passkey, and only for this site's address.
+  let conditional = null; // a sign-in waiting for a passkey picked from the menu: { id, passkeys, use }
+  let prompt = null; // { id, close }
+  const answer = (id, rest) => window.postMessage({ keysPasskey: 'answer', id, ...rest }, location.origin);
+  const NOT_ALLOWED = { name: 'NotAllowedError', message: 'The operation either timed out or was not allowed.' };
+
+  if (TOP) {
+    window.addEventListener('message', (e) => {
+      const m = e.data;
+      if (e.source !== window || typeof m?.id !== 'string' || !alive()) return;
+      if (m.keysPasskey === 'cancel') {
+        if (conditional?.id === m.id) conditional = null;
+        if (prompt?.id === m.id) prompt.close();
+      } else if (m.keysPasskey === 'ask' && ['create', 'get', 'conditional'].includes(m.kind) && m.body) {
+        if (seenRequests.has(m.id)) return; // knocked again before our answer arrived
+        seenRequests.add(m.id);
+        answer(m.id, { heard: true });
+        void passkeyRequest(m.id, m.kind, m.body);
+      }
+    });
+  }
+  const seenRequests = new Set();
+
+  async function passkeyRequest(id, kind, body) {
+    const elsewhere = () => answer(id, { result: null }); // the browser's own passkeys
+    const found = await ask({ type: 'keys:page-passkeys', body });
+    const { state, passkeys = [] } = found?.result ?? {};
+    if (!found?.ok || (state !== 'unlocked' && state !== 'locked')) return elsewhere();
+    const sign = async (credentialId) => {
+      const res = await ask({ type: 'keys:page-passkey-sign', body: { ...body, credentials: [credentialId] } });
+      if (!res?.ok) throw new Error(res?.error ?? 'Couldn’t use that passkey');
+      answer(id, { result: res.result });
+    };
+    if (kind === 'conditional') {
+      if (state !== 'unlocked' || !passkeys.length) return; // the browser's own list carries on by itself
+      conditional = { id, passkeys, use: (credentialId) => sign(credentialId).catch(() => {}) };
+      return;
+    }
+    if (state === 'unlocked' && kind === 'get' && !passkeys.length) return elsewhere();
+    showPasskey(id, kind, body, state, passkeys, sign, elsewhere);
+  }
+
+  function showPasskey(id, kind, body, state, passkeys, sign, elsewhere) {
+    prompt?.refuse();
+    close();
+    closeSave(true);
+    shownAt = performance.now();
+    const making = kind === 'create';
+    const hostEl = document.createElement('keys-passkey');
+    const shadow = hostEl.attachShadow({ mode: 'closed' });
+    keepInside(shadow);
+    const style = document.createElement('style');
+    style.textContent = SAVE_STYLE + PASSKEY_STYLE;
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.dataset.state = 'entering';
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-label', 'Passkey');
+    const el = (tag, className, ...children) => {
+      const n = document.createElement(tag);
+      n.className = className;
+      n.append(...children);
+      return n;
+    };
+    const seen = watchVisible(card);
+    let poll;
+    const shut = () => {
+      clearInterval(poll);
+      seen.stop();
+      if (prompt?.id === id) prompt = null;
+      card.dataset.state = 'leaving';
+      setTimeout(() => hostEl.remove(), 170);
+    };
+    const refuse = () => (shut(), answer(id, { error: NOT_ALLOWED }));
+    prompt = { id, close: shut, refuse };
+    const error = el('div', 'error');
+    error.setAttribute('role', 'alert');
+    const on = (b, run) =>
+      b.addEventListener('click', (e) => {
+        if (!e.isTrusted || b.disabled || fresh()) return;
+        if (!seen.visible) return void (error.textContent = 'Something on the page is covering this. Scroll or close it, then try again.');
+        run();
+      });
+    const work = async (run) => {
+      error.textContent = '';
+      for (const b of shadow.querySelectorAll('button')) b.disabled = true;
+      try {
+        await run();
+        shut();
+      } catch (e) {
+        error.textContent = e.message;
+        for (const b of shadow.querySelectorAll('button')) b.disabled = false;
+      }
+    };
+    const make = async () => {
+      const res = await ask({ type: 'keys:page-passkey-create', body });
+      if (res?.ok) return answer(id, { result: res.result });
+      if (res?.code === 'HAS_PASSKEY') return answer(id, { error: { name: 'InvalidStateError', message: 'A passkey for this account is already saved.' } });
+      throw new Error(res?.code === 'LOCKED' ? 'Keys is locked. Unlock it, then press Save again.' : (res?.error ?? 'Couldn’t save the passkey'));
+    };
+
+    const draw = () => {
+      const locked = state === 'locked';
+      const x = el('button', 'x', svg(['M18 6 6 18', 'm6 6 12 12']));
+      x.setAttribute('aria-label', 'Close');
+      on(x, refuse);
+      const title = locked ? 'Keys is locked' : making ? 'Save a passkey in Keys?' : 'Sign in with a passkey';
+      const sub = locked ? `Unlock it to ${making ? 'save' : 'use'} a passkey` : making && body.userName ? `${body.userName} · ${body.rpId}` : body.rpId;
+      const head = el('div', 'head', el('div', 'text', el('div', 'title', title), el('div', 'sub', sub)), x);
+      const other = el('button', 'btn ghost', 'Use something else');
+      on(other, () => (shut(), elsewhere()));
+      const row = el('div', 'row', other);
+      const view = el('div', 'view', head);
+      if (!locked && !making) {
+        const list = el('div', 'picks');
+        for (const p of passkeys) {
+          const b = option({ title: p.title, sub: p.username, icon: p.icon });
+          on(b, () => void work(() => sign(p.credentialId)));
+          list.append(b);
+        }
+        view.append(list);
+      } else {
+        const main = el('button', 'btn primary', locked ? 'Unlock' : 'Save');
+        main.style.marginLeft = 'auto';
+        on(main, () => void (locked ? ask({ type: 'keys:open-popup' }) : work(make)));
+        row.append(main);
+      }
+      view.append(row, error);
+      card.replaceChildren(view);
+    };
+    draw();
+    if (state === 'locked') {
+      // Carries on by itself once Keys is unlocked, wherever that happens.
+      poll = setInterval(async () => {
+        const res = await ask({ type: 'keys:page-passkeys', body });
+        if (prompt?.id !== id || !res?.ok || res.result.state !== 'unlocked') return;
+        clearInterval(poll);
+        ({ state, passkeys } = res.result);
+        if (!making && !passkeys.length) return void (shut(), elsewhere());
+        error.textContent = '';
+        shownAt = performance.now();
+        draw();
+      }, 1500);
+    }
+    card.addEventListener('keydown', (e) => e.key === 'Escape' && e.isTrusted && refuse());
+    shadow.append(style, card);
+    (document.querySelector('dialog[open]') ?? document.documentElement).append(hostEl);
+    if (hostEl.showPopover) {
+      hostEl.setAttribute('popover', 'manual');
+      try {
+        hostEl.showPopover();
+      } catch {
+        /* z-index alone */
+      }
+    }
+    requestAnimationFrame(() => requestAnimationFrame(() => card.dataset.state === 'entering' && delete card.dataset.state));
+  }
+
+  const PASSKEY_STYLE = `
+    .picks { display: grid; gap: 2px; max-height: 248px; margin: 12px -8px 0; overflow-y: auto; }
+    .picks button { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px;
+      padding: 6px 8px; border-radius: 10px; cursor: pointer; }
+    .picks button:hover, .picks button:focus-visible { background: var(--hover); }
+    .picks button[disabled] { opacity: .55; cursor: default; }
+    .picks .tile { flex: none; display: grid; place-items: center; width: 32px; height: 32px; overflow: hidden; border: 1px solid var(--line);
+      border-radius: 9px; color: var(--muted); font-size: 13px; font-weight: 600; }
+    .picks .tile img { width: 100%; height: 100%; object-fit: cover; }
+    .picks .text { display: grid; }
+    .picks .title { font-size: 13.5px; font-weight: 550; }
+    .picks .title, .picks .sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .picks .sub { margin: 0; }
+    .picks + .row { margin-top: 10px; }`;
+
   // ------------------------------------------------------------------ events
 
   document.addEventListener(
@@ -835,32 +1245,52 @@
     (e) => {
       if (!alive() || !e.isTrusted) return;
       const b = e.composedPath()[0]?.closest?.('button, input[type="submit"], [role="button"]');
-      if (!b || b.closest('keys-autofill, keys-save')) return;
+      if (!b || b.closest('keys-autofill, keys-save, keys-passkey')) return;
       const label = `${b.textContent} ${b.getAttribute('value') ?? ''} ${b.getAttribute('aria-label') ?? ''}`.toLowerCase();
       if (b.type === 'submit' || /sign ?in|log ?in|continue|next|sign ?up|register|create|submit/.test(label)) capture(b, true);
     },
     true,
   );
   // After a sign-in the page usually changes: the new page shows the question still waiting for this tab.
-  void ask({ type: 'keys:page-pending' }).then((res) => {
+  const showPending = (arriving) => ask({ type: 'keys:page-pending' }).then((res) => {
     const offer = res?.ok && res.result.offer;
     if (!offer) return;
-    if (res.result.samePage && inputsIn(document).some(isPassword)) {
+    if (arriving && res.result.samePage && inputsIn(document).some(isPassword)) {
       void ask({ type: 'keys:page-dismiss', offerId: offer.id });
       return;
     }
     showSave(offer);
   });
+  if (TOP) void showPending(true);
 
   // A field focused before this script loaded (autofocus) gets the menu on the person's first click or ↓ in it.
 
-  // The popup's "Fill" button.
+  document.addEventListener('contextmenu', (e) => e.isTrusted && (clicked = e.composedPath()[0]), true);
+
+  // From the worker: the popup's "Fill" button, the shortcut and the right-click menu.
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
-    if (!alive() || msg?.type !== 'keys:fill') return false;
-    // The tab may have moved to another site while Keys was answering: never fill there.
-    if (msg.origin !== location.origin) return sendResponse({ filled: false }), false;
-    const active = deepActive();
-    sendResponse(fill(active instanceof HTMLInputElement && loginKind(active) ? active : null, msg));
-    return false;
+    if (!alive()) return false;
+    switch (msg?.type) {
+      case 'keys:fill': {
+        // The tab may have moved to another site while Keys was answering: never fill there.
+        if (msg.origin !== location.origin) return sendResponse({ filled: false }), false;
+        const active = deepActive();
+        const kind = active instanceof HTMLInputElement ? loginKind(active) : null;
+        sendResponse(fill(['strong', 'loose', 'otp'].includes(kind) ? active : null, msg));
+        return false;
+      }
+      case 'keys:fill-wallet':
+        sendResponse(msg.origin === location.origin ? fillWallet(null, msg.item) : { filled: false });
+        return false;
+      case 'keys:menu':
+        if (msg.what === 'password') return sendResponse({ shown: useNewPassword() }), false;
+        void openMenu(msg.what, msg.clicked === true).then((shown) => sendResponse({ shown }));
+        return true;
+      case 'keys:offer':
+        if (TOP) void showPending(false);
+        return false;
+      default:
+        return false;
+    }
   });
 })();

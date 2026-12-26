@@ -20,6 +20,7 @@ const ICONS = {
   check: '<path d="M20 6 9 17l-5-5"/>',
   globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
   alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  code: '<path d="M10 2h4"/><path d="M12 14v-4"/><path d="M4 13a8 8 0 0 1 8-7 8 8 0 1 1-5.3 14L4 17.6"/><path d="M9 17H4v5"/>',
   copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
 };
 
@@ -330,13 +331,15 @@ function loginRow(login, { canFill, tab, clearSeconds }) {
   const copy = async (what) => {
     try {
       // The list already has the username: only a password is fetched from Keys.
-      if (what === 'password') {
-        const { password } = await ask('keys:secret', { id: login.id });
+      if (what !== 'username') {
+        const secret = await ask('keys:secret', { id: login.id });
+        const password = what === 'code' ? secret.code : secret.password;
+        const label = what === 'code' ? 'two-factor code' : 'password';
         const bytes = clearSeconds > 0 ? await crypto.subtle.digest('SHA-256', new TextEncoder().encode(password)) : null;
         const digest = bytes ? btoa(String.fromCharCode(...new Uint8Array(bytes))) : null;
         await navigator.clipboard.writeText(password);
         const scheduled = await ask('keys:copied', { seconds: clearSeconds, digest }).catch(() => null);
-        toast(scheduled?.scheduled ? `Copied password. Auto-clear in ${Math.max(30, clearSeconds)}s.` : 'Copied password');
+        toast(scheduled?.scheduled ? `Copied ${label}. Auto-clear in ${Math.max(30, clearSeconds)}s.` : `Copied ${label}`);
       } else {
         await navigator.clipboard.writeText(login.username);
         toast('Copied username');
@@ -357,6 +360,9 @@ function loginRow(login, { canFill, tab, clearSeconds }) {
         ? h('button', { type: 'button', class: 'icon-btn', title: 'Copy username', 'aria-label': `Copy username for ${login.title}`, onClick: () => void copy('username') }, icon('user'))
         : null,
       h('button', { type: 'button', class: 'icon-btn', title: 'Copy password', 'aria-label': `Copy password for ${login.title}`, onClick: () => void copy('password') }, icon('key')),
+      login.hasTotp
+        ? h('button', { type: 'button', class: 'icon-btn', title: 'Copy two-factor code', 'aria-label': `Copy two-factor code for ${login.title}`, onClick: () => void copy('code') }, icon('code'))
+        : null,
       canFill
         ? h(
             'button',
@@ -380,10 +386,42 @@ function loginRow(login, { canFill, tab, clearSeconds }) {
   );
 }
 
+/** A card or an identity: Fill puts it in the page's own checkout or address form. */
+function walletRow(item, tab) {
+  return h(
+    'li',
+    { class: 'row' },
+    mono(item.title, item.icon),
+    h('span', { class: 'row-text' }, h('span', { class: 'row-title' }, item.title), h('span', { class: 'row-sub' }, item.subtitle || (item.type === 'card' ? 'Card' : 'Identity'))),
+    h(
+      'span',
+      { class: 'row-actions' },
+      h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn btn-primary btn-sm',
+          onClick: async () => {
+            try {
+              const res = await ask('keys:wallet-tab', { tabId: tab.id, id: item.id });
+              if (res?.filled) window.close();
+              else toast(item.type === 'card' ? 'No card fields on this page.' : 'No address form on this page.', true);
+            } catch (err) {
+              toast(err.message, true);
+            }
+          },
+        },
+        'Fill',
+      ),
+    ),
+  );
+}
+
 async function unlocked(state) {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   const site = hostOf(tab?.url ?? '');
   const { logins } = await ask('keys:logins', { url: site ? tab.url : '' });
+  const { items: wallet } = site ? await ask('keys:wallet') : { items: [] };
   const matches = logins.filter((l) => l.matches);
   const ctx = { tab, clearSeconds: state.clipboardClearSeconds };
 
@@ -394,8 +432,9 @@ async function unlocked(state) {
     // While searching, the results take the space of this site's logins.
     search.closest('.body')?.toggleAttribute('data-searching', Boolean(q));
     const found = q ? logins.filter((l) => `${l.title} ${l.username} ${l.url}`.toLowerCase().includes(q)).slice(0, 30) : [];
+    const cards = q ? wallet.filter((w) => `${w.title} ${w.subtitle} ${w.type}`.toLowerCase().includes(q)).slice(0, 30) : [];
     results.replaceChildren(
-      ...(!q ? [] : found.length ? [h('ul', { class: 'group', 'aria-label': 'Search results' }, found.map((l) => loginRow(l, { ...ctx, canFill: l.matches })))] : [h('p', { class: 'empty' }, `Nothing matches “${search.value.trim()}”.`)]),
+      ...(!q ? [] : found.length || cards.length ? [h('ul', { class: 'group', 'aria-label': 'Search results' }, found.map((l) => loginRow(l, { ...ctx, canFill: l.matches })), cards.map((w) => walletRow(w, tab)))] : [h('p', { class: 'empty' }, `Nothing matches “${search.value.trim()}”.`)]),
     );
   });
 

@@ -4,9 +4,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { APP_ID, configDir, entryRevision, purgedIds } from './db.ts';
-import { decrypt, KeyWipedError } from './crypto.ts';
+import { decrypt, decryptJson, KeyWipedError } from './crypto.ts';
 import { categoryAad, entryAad, Vault } from './vault.ts';
-import type { Row, Store, Table } from './db.ts';
+import type { FileRow, Row, Store, Table } from './db.ts';
 import type { OtherDevice, SyncConflict } from '../shared/types.ts';
 
 /**
@@ -229,6 +229,17 @@ function diff(store: Store, other: DatabaseSync) {
   return { rows, deletions };
 }
 
+/** Brings over the files of an item taken from the other copy, and drops ones it no longer has. */
+function copyFiles(store: Store, other: DatabaseSync, key: Buffer, entryId: string): void {
+  const wanted = new Set((decryptJson<{ attachments?: { id: string }[] }>(key, store.get('entries', entryId)!.blob, entryAad(entryId)).attachments ?? []).map((a) => a.id));
+  const have = new Set(store.fileIds(entryId));
+  for (const id of have) if (!wanted.has(id)) store.deleteFile(id);
+  if (!other.prepare("SELECT 1 FROM sqlite_master WHERE name = 'files'").get()) return;
+  for (const row of other.prepare('SELECT id, entry_id, blob, created_at FROM files WHERE entry_id = ?').all(entryId) as unknown as FileRow[]) {
+    if (wanted.has(row.id) && !have.has(row.id)) store.putFile(row);
+  }
+}
+
 /**
  * Merges the copy and archives it without replacing any previous archive.
  */
@@ -261,12 +272,14 @@ export function mergeConflict(store: Store, file: string, key: Buffer): { merged
           continue;
         }
         store.putRaw(table, { ...row, blob: data.blob });
+        if (table === 'entries') copyFiles(store, db, key, row.id);
         merged++;
       }
       if (deletions.length) {
         const folders = new Set<string>();
         for (const id of deletions) {
           store.delete('entries', id);
+          for (const file of store.fileIds(id)) store.deleteFile(file);
           if (store.delete('categories', id)) folders.add(id);
         }
         if (folders.size) {

@@ -1,9 +1,10 @@
 import { forwardRef, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, MouseEvent } from 'react';
-import { ArrowDownAZ, AtSign, Check, Folder, ListChecks, ChevronDown, Clock3, ExternalLink, KeyRound, Pencil, Plus, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react';
+import { CreditCard, Timer, ArrowDownAZ, AtSign, Check, Folder, ListChecks, ChevronDown, Clock3, ExternalLink, KeyRound, Pencil, Plus, Search, Star, StarOff, Trash2, Upload, X } from 'lucide-react';
 import { api, errorMessage } from '../api.ts';
 import { undoDelete, useCopy, useSettings, useToast } from '../context.tsx';
 import type { Category, Entry, EntrySummary, EntryType } from '../../shared/types.ts';
+import { codeFor } from '../../shared/totp.ts';
 import { hostname, plural, safeHref, TYPE_LABELS } from '../util.ts';
 import { TYPE_ICONS } from './Sidebar.tsx';
 import { Button, ContextMenu, EmptyState, IconButton, Kbd, Menu, Monogram, Tooltip, useContextMenu } from './ui.tsx';
@@ -139,8 +140,14 @@ export const EntryList = forwardRef<HTMLInputElement, Props>(function EntryList(
     const items: MenuItem[] = [
       { label: 'Edit', icon: <Pencil size={15} />, onSelect: withEntry(e.id, onEdit) },
     ];
-    if (e.username) items.push({ label: 'Copy username', icon: <AtSign size={15} />, separatorBefore: true, onSelect: () => void copy(e.username, 'username', false) });
+    const subtitleOnly = e.type === 'card' || e.type === 'identity'; // its username is made up from its fields
+    if (e.username && !subtitleOnly) items.push({ label: 'Copy username', icon: <AtSign size={15} />, separatorBefore: true, onSelect: () => void copy(e.username, 'username', false) });
     if (e.hasPassword) items.push({ label: 'Copy password', icon: <KeyRound size={15} />, separatorBefore: !e.username, onSelect: withEntry(e.id, (full) => void copy(full.password, 'password')) });
+    if (e.hasTotp) items.push({ label: 'Copy two-factor code', icon: <Timer size={15} />, onSelect: withEntry(e.id, async (full) => {
+      const code = await codeFor(full.totp);
+      if (code) void copy(code, 'two-factor code');
+    }) });
+    if (e.type === 'card') items.push({ label: 'Copy card number', icon: <CreditCard size={15} />, separatorBefore: true, onSelect: withEntry(e.id, (full) => void (full.details.number && copy(full.details.number, 'card number'))) });
     if (href) items.push({ label: 'Open website', icon: <ExternalLink size={15} />, onSelect: () => window.open(href, '_blank', 'noopener,noreferrer') });
     items.push(
       {

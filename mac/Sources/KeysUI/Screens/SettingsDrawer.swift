@@ -2,14 +2,15 @@ import SwiftUI
 
 private let searchTerms: [(key: String, words: String)] = [
     ("appearance", "appearance theme system light dark mode"),
-    ("icons", "icons website favicons logins notes API keys recovery codes"),
-    ("credential", "change unlock method master password PIN none credential"),
+    ("icons", "icons website favicons logins notes API keys recovery codes cards identities"),
+    ("credential", "change unlock method master password PIN none credential emergency kit recovery key forgot print"),
     ("locking", "locking"),
     ("pin", "unlock with a PIN quick unlock setup change master password"),
+    ("mac", "this Mac menu bar icon search shortcut global hotkey open at login start"),
     ("audit", "security audit"),
     ("storage", "database file location path connect move create new empty database erase wipe iCloud Google Drive"),
     ("sharing", "your other devices computers sync shared conflicts conflicting copy merge"),
-    ("backup", "backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password"),
+    ("backup", "backup import export restore download encrypted JSON CSV Bitwarden Firefox Safari Chrome LastPass 1Password KeePass automatic backups copies"),
     ("categories", "categories folders manage rename create delete add recolour organize"),
     ("browser", "browser extension connect pair code disconnect Chrome Edge Brave Chromium autofill"),
     ("updates", "updates check for updates version install new release"),
@@ -22,7 +23,7 @@ enum SettingsSearch {
     }
     static func locking(_ terms: [String]) -> Set<String> {
         rows(terms, "locking", [("automatic", "automatic unlock open without master password PIN"), ("idle", "lock after inactivity idle timeout"),
-                                ("background", "lock in the background switch tabs minimise minimize window"), ("clipboard", "clear copied secrets passwords codes clipboard")])
+                                ("background", "lock in the background switch tabs minimise minimize window"), ("sleep", "lock when this computer sleeps sleep wake lid"), ("touch", "unlock with Touch ID fingerprint"), ("clipboard", "clear copied secrets passwords codes clipboard")])
     }
     static func audit(_ terms: [String]) -> Set<String> { rows(terms, "security audit", [("age", "flag passwords older than age outdated"), ("breach", "breach checking Have I Been Pwned")]) }
     static func sections(_ terms: [String]) -> Set<String> {
@@ -170,7 +171,7 @@ struct SettingsDrawer: View {
     @State private var note = ""
     @Environment(\.pal) private var pal
     @Environment(\.narrow) private var narrow
-    private enum Which: String { case credential, auto, pin, browser, export, `import`, categories }
+    private enum Which: String { case credential, kit, backups, touch, auto, pin, browser, export, `import`, categories }
 
     private var credential: Credential { status?.credential ?? Credential(type: "password") }
     private var terms: [String] { SettingsSearch.terms(query) }
@@ -183,7 +184,7 @@ struct SettingsDrawer: View {
         if app.updates.status == nil { v.remove("updates") }
         return v
     }
-    private var locking: Set<String> { var r = SettingsSearch.locking(terms); if status == nil || credential.isNone { r.remove("automatic") }; return r }
+    private var locking: Set<String> { var r = SettingsSearch.locking(terms); if status == nil || credential.isNone { r.remove("automatic") }; if credential.isNone || !TouchID.available { r.remove("touch") }; return r }
 
     var body: some View {
         DialogLayer(place: .right, width: 400, label: "Settings", onClose: vault.closeSettings, returnFocus: narrow ? "menu" : "nav:" + vault.page.navKey) {
@@ -220,6 +221,7 @@ struct SettingsDrawer: View {
             status = st
             browsers = list ?? []
         }
+        .onAppear { ThisMac.shared.refreshLogin(); app.refreshTouch() }
         .onChange(of: vault.connectBrowser, initial: true) { _, on in if on { query = ""; dialog = .browser } }
     }
 
@@ -238,7 +240,7 @@ struct SettingsDrawer: View {
         if browsers == nil {
             Spinner().foregroundStyle(pal.text.color).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).padding(.top, 56)
         } else {
-            let on = visible, first = ["appearance", "icons", "credential", "locking", "pin", "audit", "browser", "storage", "sharing", "backup", "updates", "categories"].first(where: on.contains)
+            let on = visible, first = ["appearance", "icons", "credential", "locking", "pin", "mac", "audit", "browser", "storage", "sharing", "backup", "updates", "categories"].first(where: on.contains)
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id("settings-top")
@@ -266,7 +268,16 @@ struct SettingsDrawer: View {
         Section_("credential", credential.isPin ? "Unlock PIN" : credential.isNone ? "Unlock method" : "Master password", in: on, first: first) {
             SetGroup {
                 SetRow(credential.isNone ? "No password or PIN" : credential.isPin ? "\(credential.length ?? 6)-digit PIN" : "Unlocks with a master password",
-                       credential.isNone ? "Anyone with access to Keys or a copy of this database can open it." : "Can’t be recovered if you forget it.") { Btn("Change", .outline, .sm) { dialog = .credential } }
+                       credential.isNone ? "Anyone with access to Keys or a copy of this database can open it." : status?.recoveryKit == true ? "If you forget it, only your emergency kit can open your vault." : "Can’t be recovered if you forget it.") { Btn("Change", .outline, .sm) { dialog = .credential } }
+                if !credential.isNone {
+                    let on = status?.recoveryKit == true
+                    SetRow("Emergency kit", on ? "Your recovery key can open this vault." : "A printed key that opens your vault if you forget your \(credential.name).") {
+                        HStack(spacing: 6) {
+                            if on { Btn("Remove", .outline, .sm, label: "Remove emergency kit", action: removeKit) }
+                            Btn(on ? "New kit" : "Create", .outline, .sm, label: on ? "New emergency kit" : "Create an emergency kit") { dialog = .kit }
+                        }
+                    }
+                }
             }
         }
         Section_("locking", "Locking", in: on, first: first) {
@@ -276,8 +287,14 @@ struct SettingsDrawer: View {
                         Switch("Open without a \(credential.name)", on: status.autoUnlock) { if $0 { dialog = .auto } else { autoOff() } }
                     }
                 }
+                if locking.contains("touch") {
+                    SetRow("Unlock with Touch ID", "Uses the fingerprints on this Mac.") { Switch("Unlock with Touch ID", on: app.touchOn) { if $0 { dialog = .touch } else { app.turnTouchOff() } } }
+                }
                 if locking.contains("idle") { select("Lock after inactivity", nil, [(1, "1 min"), (5, "5 min"), (15, "15 min"), (30, "30 min"), (60, "1 hr"), (240, "4 hr")], s.autoLockMinutes, "autoLockMinutes") }
                 if locking.contains("background") { select("Lock in the background", "Starts when you hide, cover or minimise the window", [(0, "Never"), (10, "10 sec"), (60, "1 min"), (300, "5 min")], s.lockOnHiddenSeconds, "lockOnHiddenSeconds") }
+                if locking.contains("sleep") {
+                    SetRow("Lock when this computer sleeps", "So it’s locked when you come back.") { Switch("Lock when this computer sleeps", on: s.lockOnSleep) { vault.patch(["lockOnSleep": $0]) } }
+                }
                 if locking.contains("clipboard") { select("Clear copied secrets", "Wipes passwords and codes from the clipboard", [(10, "10 sec"), (30, "30 sec"), (60, "1 min"), (120, "2 min"), (0, "Never")], s.clipboardClearSeconds, "clipboardClearSeconds") }
             }
         }
@@ -290,6 +307,16 @@ struct SettingsDrawer: View {
                         Btn(pin != nil ? "Change" : "Set up", .outline, .sm, label: pin != nil ? "Change PIN" : "Set up a PIN") { dialog = .pin }
                     }
                 }
+            }
+        }
+        Section_("mac", "This Mac", "Quicker ways to get to Keys.", in: on, first: first) {
+            let mac = ThisMac.shared
+            SetGroup {
+                SetRow("Show in the menu bar", "Closing the window then keeps Keys running.") { Switch("Show in the menu bar", on: mac.menuBar) { mac.setMenuBar($0) } }
+                SetRow("Search shortcut", "Opens Keys search from any app.") {
+                    Select("Search shortcut", ThisMac.shortcuts, value: mac.shortcut, compact: true) { if !mac.setShortcut($0) { app.toast("Another app already uses that shortcut", error: true) } }
+                }
+                SetRow("Open at login") { Switch("Open at login", on: mac.atLogin) { do { try mac.setAtLogin($0) } catch { app.fail(error) } } }
             }
         }
         Section_("audit", "Security audit", in: on, first: first) {
@@ -330,7 +357,8 @@ struct SettingsDrawer: View {
         Section_("backup", "Backup", in: on, first: first) {
             SetGroup {
                 SetRow("Export", "An encrypted file, or plain JSON or CSV.") { Btn("Export", .outline, .sm, icon: Glyph("FileDown", 14)) { dialog = .export } }
-                SetRow("Import", "From a Keys backup, Bitwarden, or a browser’s CSV.") { Btn("Import", .outline, .sm, icon: Glyph("FileUp", 14)) { dialog = .import } }
+                SetRow("Import", "From Keys, 1Password, Bitwarden, LastPass, KeePass, or a browser.") { Btn("Import", .outline, .sm, icon: Glyph("FileUp", 14)) { dialog = .import } }
+                SetRow("Automatic backups", "Encrypted copies on this computer, to go back to.") { Btn("Show", .outline, .sm, label: "Show automatic backups") { dialog = .backups } }
             }
         }
         if let u = app.updates.status { Section_("updates", "Updates", in: on, first: first) { SetGroup { updates(u) } } }
@@ -387,6 +415,13 @@ struct SettingsDrawer: View {
             refresh()
         }
     }
+    private func removeKit() {
+        Task {
+            guard await app.confirm("Remove the emergency kit?", "The recovery key you printed stops working.", "Remove kit", danger: true) else { return }
+            do { try await Core.request("DELETE", "/recovery-kit"); app.toast("Emergency kit removed") } catch { app.fail(error) }
+            refresh()
+        }
+    }
     private func loadBrowsers() { Task { if let b: [Browser] = try? await Core.get("/browsers") { browsers = b } } }
     private func disconnect(_ b: Browser) {
         Task {
@@ -412,6 +447,9 @@ struct SettingsDrawer: View {
         let close = { dialog = nil }
         switch which {
         case .credential: CredentialDialog(credential: credential, close: close, changed: refresh)
+        case .kit: RecoveryKitDialog(credential: credential, on: status?.recoveryKit == true, close: close, changed: refresh)
+        case .backups: BackupsDialog(credential: credential, close: close) { app.locked() }
+        case .touch: TouchIDDialog(credential: credential, close: close)
         case .auto: AutoUnlockDialog(credential: credential, close: close, changed: use)
         case .pin: QuickPinDialog(has: status?.pin != nil, credential: credential, close: close, changed: refresh)
         case .browser: ConnectDialog(close: { dialog = nil; vault.connectBrowser = false }, changed: loadBrowsers)

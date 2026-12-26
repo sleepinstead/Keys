@@ -102,7 +102,7 @@ struct TrashPage: View {
     /// What's in the bin at a glance: how much, of what kind, and how long it has been there.
     private func summary(_ items: [EntrySummary]) -> some View {
         let kinds = EntryType.allCases.map { t in (t, items.filter { $0.type == t }.count) }.filter { $0.1 > 0 }
-        let tone: [EntryType: RGBA] = [.login: RGBA(0x3b82f6), .note: RGBA(0xf59e0b), .apiKey: RGBA(0x8b5cf6), .recovery: RGBA(0x14b8a6)]
+        let tone: [EntryType: RGBA] = [.login: RGBA(0x3b82f6), .note: RGBA(0xf59e0b), .apiKey: RGBA(0x8b5cf6), .recovery: RGBA(0x14b8a6), .card: RGBA(0x10b981), .identity: RGBA(0x0ea5e9)]
         let week = items.filter { nowMs() - ($0.deletedAt ?? 0) < 7 * 86_400_000 }.count
         return Card {
             VStack(alignment: .leading, spacing: 16) {

@@ -12,6 +12,9 @@
 #
 # Needs the updater's private key: ~/.tauri/keys-updater.key (or KEYS_SIGNING_KEY, with
 # KEYS_SIGNING_KEY_PASSWORD if it has one). Never commit that key; without it no update can be signed.
+#
+# With an Apple Developer account, KEYS_SIGN_ID and KEYS_NOTARY_PROFILE (a name saved with
+# `xcrun notarytool store-credentials`) also notarize the app, so it opens without a warning.
 set -e
 notes=${1:?usage: scripts/release.sh NOTES.md [--publish]}
 [ -f "$notes" ] || { echo "No notes at $notes"; exit 1; }
@@ -37,6 +40,13 @@ fi
 # Always the shipping app: no overrides left over from testing.
 unset KEYS_AUDIT KEYS_VERSION KEYS_BUNDLE_ID KEYS_UPDATE_URL KEYS_UPDATE_KEY
 scripts/build.sh
+if [ "$KEYS_NOTARY_PROFILE" ]; then
+  [ "$KEYS_SIGN_ID" ] || { echo "Notarizing needs KEYS_SIGN_ID"; exit 1; }
+  ditto -c -k --keepParent build/Keys.app build/notarize.zip
+  xcrun notarytool submit build/notarize.zip --keychain-profile "$KEYS_NOTARY_PROFILE" --wait
+  xcrun stapler staple build/Keys.app # fails, and stops the release, if Apple turned it down
+  spctl --assess --type execute build/Keys.app
+fi
 key=$(plutil -extract KeysUpdateKey raw build/Keys.app/Contents/Info.plist)
 
 out=release/v$version

@@ -15,7 +15,7 @@ use crate::types::*;
 use crate::util::{js_len, now_ms};
 use crate::validate::*;
 use crate::vault::{self, MIN_MASTER_LENGTH};
-use crate::{audit, favicon, import_export};
+use crate::{audit, backups, favicon, import_export};
 use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
@@ -192,7 +192,7 @@ impl Core {
             return Ok(json!({
                 "storage": self.storage.info(), "initialized": false, "unlocked": false, "lockoutUntil": null,
                 "expiresAt": null, "settings": null, "appearance": "system", "pin": null,
-                "credential": { "type": "password" }, "autoUnlock": false,
+                "credential": { "type": "password" }, "autoUnlock": false, "recoveryKit": false,
             }));
         }
         let initialized = vault::is_initialized(self.store()?)?;
@@ -214,17 +214,38 @@ impl Core {
             "pin": self.pin_status()?,
             "credential": credential.to_json(),
             "autoUnlock": auto,
+            "recoveryKit": initialized && vault::has_recovery_kit(self.store()?)?,
         }))
     }
 
     fn opened(&mut self, token: Option<&str>, key: Key) -> Result<Value> {
         let session = self.open_session(key);
+        self.back_up(false);
         let mut out = self.status(token)?;
         out["sessionToken"] = json!(session);
         out["unlocked"] = json!(true);
         out["expiresAt"] = json!(self.expires_at());
         out["settings"] = json!(vault::get_settings(self.store()?)?);
         Ok(out)
+    }
+
+    // ------------------------------------------------------- automatic backups
+
+    fn back_up(&mut self, force: bool) -> bool {
+        self.storage.store().is_ok_and(|s| backups::back_up(s, force, &backups::dir()))
+    }
+
+    fn backup_list(&mut self) -> Result<Value> {
+        let id = if self.storage.available() { self.store()?.get_meta("created_at")? } else { None };
+        Ok(backups::list(id.as_deref(), &backups::dir()).iter().map(|b| b.to_json()).collect())
+    }
+
+    /// Older backups would still open with the old password: start again from here.
+    fn restart_backups(&mut self) {
+        if let Ok(id) = self.vault_key() {
+            backups::forget(Some(&id), &backups::dir());
+        }
+        self.back_up(true);
     }
 
     // ------------------------------------------------------- browser pairings
@@ -319,7 +340,7 @@ impl App {
                 let mut c = app.core.lock();
                 let idle = c.idle_ms();
                 let was = c.sessions.is_open();
-                c.sessions.expire_if_idle(idle);
+                c.sessions.tick(now_ms(), idle);
                 if was && !c.sessions.is_open() {
                     c.vault_id = c.fingerprint();
                 }
@@ -681,6 +702,44 @@ impl App {
     }
 
     /// For actions that need the credential once more (purge, export, auto-unlock...).
+    // ------------------------------------------------- the Mac app, in this process only (never over HTTP)
+
+    /// Which vault a Touch ID key belongs to. It changes with the password, so an old key stops matching.
+    pub fn device_id(&self) -> Option<String> {
+        self.with(|c| Ok(if c.credential()? == Credential::None { None } else { c.auto_id() })).ok().flatten()
+    }
+
+    /// The vault key, for the Mac app to seal in the Secure Enclave. Asks for the password or PIN first.
+    pub async fn device_key(&self, token: Option<&str>, body: &Value) -> Result<(String, Key)> {
+        self.with(|c| c.key_for(token, true).map(|_| ()))?;
+        if self.confirm(body, "current", |name| format!("Enter your {name}")).await? == Credential::None {
+            return Err(HttpError::new(409, "This vault already opens without a password or PIN"));
+        }
+        self.with(|c| Ok((c.auto_id().ok_or_else(|| HttpError::new(409, "The database isn’t available"))?, c.key_for(token, false)?)))
+    }
+
+    /// Opens the vault `id` with the key Touch ID released.
+    pub fn unlock_with_key(&self, token: Option<&str>, id: &str, key: Key) -> Result<Value> {
+        self.with(|c| {
+            if key.len() != 32 || c.auto_id().as_deref() != Some(id) {
+                return Err(HttpError::coded(401, "Touch ID needs to be set up again in Settings", "TOUCH_ID_STALE"));
+            }
+            c.opened(token, key)
+        })
+    }
+
+    /// The Mac is going to sleep or its screen locked: true if that locked Keys.
+    pub fn sleep_lock(&self) -> bool {
+        self.with(|c| {
+            let on = c.sessions.is_open() && vault::get_settings(c.store()?)?.lock_on_sleep;
+            if on {
+                c.lock();
+            }
+            Ok(on)
+        })
+        .unwrap_or(false)
+    }
+
     async fn confirm(&self, body: &Value, field: &str, missing: impl FnOnce(&str) -> String) -> Result<Credential> {
         let cred = self.with(|c| c.credential())?;
         if cred != Credential::None {
@@ -780,7 +839,49 @@ impl App {
                 self.with(|c| {
                     let id = c.auto_id();
                     let _ = c.auto.remove(id.as_deref());
+                    let vault_id = c.store()?.get_meta("created_at")?;
                     c.store()?.wipe()?;
+                    backups::forget(vault_id.as_deref(), &backups::dir());
+                    c.lock();
+                    c.quick.disarm();
+                    ok(c.status(tok)?)
+                })
+            }
+            // Not secret (names, dates and sizes), and needed when the database itself can't be opened.
+            ["backups"] if get => self.with(|c| {
+                if c.storage.available() && vault::is_initialized(c.store()?)? {
+                    c.key_for(tok, false)?;
+                }
+                ok(c.backup_list()?)
+            }),
+            ["backups"] if post => self.with(|c| {
+                c.key_for(tok, true)?;
+                if !c.back_up(true) {
+                    return Err(HttpError::new(500, "Keys couldn’t save a backup. Check the free space on this computer"));
+                }
+                ok(c.backup_list()?)
+            }),
+            // Goes back to a backup. Keys locks: the vault opens with the password it had then.
+            ["backups", "restore"] if post => {
+                let body = r.json(MB)?;
+                let available = self.with(|c| {
+                    let available = c.storage.available();
+                    if available && vault::is_initialized(c.store()?)? {
+                        c.key_for(tok, true)?;
+                    }
+                    Ok(available)
+                })?;
+                if available {
+                    self.require_current(r, &body).await?;
+                }
+                self.with(|c| {
+                    let name = body.get("name");
+                    if available {
+                        backups::restore_into(c.store()?, name, &backups::dir())?;
+                    } else {
+                        backups::restore_file(&c.storage.path().to_string(), name, &backups::dir())?;
+                        c.storage.retry()?;
+                    }
                     c.lock();
                     c.quick.disarm();
                     ok(c.status(tok)?)
@@ -855,6 +956,46 @@ impl App {
                     }
                 }
             }
+            // Forgot the password: the emergency kit's key, and what the vault should open with from now on.
+            ["unlock", "recovery"] if post => {
+                let body = r.json(MB)?;
+                let recovery = require_string(body.get("recoveryKey"), "Recovery key", 200)?;
+                let next = require_string(body.get("next"), "New password", 1024)?;
+                let cred = check_credential(&next, body.get("type"))?;
+                ok(self.recover(tok, recovery, next, cred).await?)
+            }
+            // A new emergency kit. The key is in this answer only; any earlier kit stops working.
+            ["recovery-kit"] if post => {
+                let body = r.json(MB)?;
+                let cred = self.with(|c| {
+                    c.key_for(tok, true)?;
+                    c.credential()
+                })?;
+                if cred == Credential::None {
+                    return Err(HttpError::new(409, "This vault opens without a password, so it needs no emergency kit"));
+                }
+                self.confirm(&body, "current", |name| format!("Enter your {name}")).await?;
+                let before = self.with(|c| {
+                    c.key_for(tok, true)?;
+                    c.store()?.get_meta("wrapped_key")
+                })?;
+                let recovery = vault::new_recovery_key();
+                let kdf = new_kdf_params(KdfKind::Password);
+                let kek = derive(vault::clean_recovery_key(&recovery), kdf.clone()).await?;
+                self.with(|c| {
+                    let key = c.key_for(tok, false)?; // the vault may have locked meanwhile
+                    if c.store()?.get_meta("wrapped_key")? != before {
+                        return Err(HttpError::new(409, "The database changed meanwhile. Try again."));
+                    }
+                    vault::save_recovery(c.store()?, &key, &kdf, &kek)?;
+                    ok(json!({ "recoveryKey": recovery, "path": c.storage.path(), "createdAt": now_ms() }))
+                })
+            }
+            ["recovery-kit"] if del => self.with(|c| {
+                c.key_for(tok, true)?;
+                c.store()?.delete_meta("recovery")?;
+                ok(c.status(tok)?)
+            }),
             ["unlock", "auto"] if post => self.with(|c| {
                 if !vault::is_initialized(c.store()?)? {
                     return Err(HttpError::new(409, "Setup isn’t finished yet"));
@@ -1022,7 +1163,7 @@ impl App {
                 self.with(|c| {
                     let key = c.key_for(tok, true)?;
                     let input = sanitize_entry_input(&body)?;
-                    Ok(json_response(201, json!(vault::create_entry(c.store()?, &key, input, Default::default())?)))
+                    Ok(json_response(201, vault::create_entry(c.store()?, &key, input, Default::default())?.public()))
                 })
             }
             ["entries", "delete"] if post => {
@@ -1070,7 +1211,7 @@ impl App {
             }
             ["entries", id] if get => self.with(|c| {
                 let key = c.key_for(tok, true)?;
-                ok(json!(vault::get_entry(c.store()?, &key, id)?))
+                ok(vault::get_entry(c.store()?, &key, id)?.public())
             }),
             ["entries", id] if put => {
                 let body = r.json(MB)?;
@@ -1093,7 +1234,7 @@ impl App {
                         }
                         vault::update_entry(s, &key, id, input)
                     })?;
-                    ok(json!(entry))
+                    ok(entry.public())
                 })
             }
             ["entries", id] if del => self.with(|c| {
@@ -1112,13 +1253,40 @@ impl App {
                     let expected = body.get("expectedUrl").cloned();
                     let only_if = move |d: &EntryData| d.icon.is_empty() && expected.as_ref().is_none_or(|u| u.as_str() == Some(d.url.as_str()));
                     vault::patch_entry(s, &key, id, |d| d.icon = icon, if automatic { Some(&only_if) } else { None }, !automatic)?;
-                    ok(json!(vault::get_entry(s, &key, id)?))
+                    ok(vault::get_entry(s, &key, id)?.public())
                 })
             }
             ["entries", id, "history"] if del => self.with(|c| {
                 let key = c.key_for(tok, true)?;
-                ok(json!(vault::clear_history(c.store()?, &key, id)?))
+                ok(vault::clear_history(c.store()?, &key, id)?.public())
             }),
+            // ------------------------------------------------------- files, passkeys
+            ["entries", id, "files"] if post => {
+                let body = r.json(15 * MB)?;
+                self.with(|c| {
+                    let key = c.key_for(tok, true)?;
+                    let data = body.get("data").and_then(|d| d.as_str()).ok_or_else(|| HttpError::new(400, "Choose a file"))?;
+                    let entry = vault::add_file(c.store()?, &key, id, &clean_file_name(body.get("name")), &crypto::b64_lenient(data))?;
+                    Ok(json_response(201, entry.public()))
+                })
+            }
+            ["entries", id, "files", file] if get => self.with(|c| {
+                use base64::Engine;
+                let key = c.key_for(tok, true)?;
+                let (name, data) = vault::read_file(c.store()?, &key, id, file)?;
+                ok(json!({ "name": name, "data": base64::engine::general_purpose::STANDARD.encode(&data) }))
+            }),
+            ["entries", id, "files", file] if del => self.with(|c| {
+                let key = c.key_for(tok, true)?;
+                ok(vault::remove_file(c.store()?, &key, id, file)?.public())
+            }),
+            ["entries", id, "passkeys", credential] if del => self.with(|c| {
+                let key = c.key_for(tok, true)?;
+                let s = c.store()?;
+                vault::patch_entry(s, &key, id, |d| d.passkeys.retain(|p| p.credential_id != *credential), None, true)?;
+                ok(vault::get_entry(s, &key, id)?.public())
+            }),
+
 
             // ------------------------------------------------------- trash
             ["trash"] if get => self.with(|c| {
@@ -1296,6 +1464,7 @@ impl App {
         let (key, pin) = self.with(|c| {
             let key = vault::change_password_commit(c.store()?, &old_dek, &previous, &kdf, &kek, cred)?;
             c.quick.disarm();
+            c.restart_backups();
             let pin = vault::read_pin(c.store()?, &key)?;
             if had_auto {
                 let _ = c.auto.remove(before.as_deref());
@@ -1319,6 +1488,43 @@ impl App {
             self.arm_pin(&key, pin).await?;
         }
         ok(self.with(|c| Ok(json!({ "ok": true, "credential": c.credential()?.to_json(), "pin": c.pin_status()? })))?)
+    }
+
+    async fn recover(&self, tok: Option<&str>, recovery: String, next: String, cred: Credential) -> Result<Value> {
+        let start = self.with(|c| {
+            if !vault::is_initialized(c.store()?)? {
+                return Err(HttpError::new(409, "Setup isn’t finished yet"));
+            }
+            let (kdf, wrapped) = vault::read_recovery(c.store()?)?;
+            if vault::lockout_until(c.store()?)?.is_some() {
+                return Err(HttpError::coded(429, "Too many failed attempts. Try again later.", "LOCKED_OUT"));
+            }
+            if c.unlocking {
+                return Err(HttpError::new(429, "An unlock is already in progress"));
+            }
+            let previous = c.store()?.get_meta("wrapped_key")?.unwrap_or_default();
+            c.unlocking = true;
+            Ok((kdf, wrapped, previous, c.auto_id()))
+        });
+        let (kdf, wrapped, previous, before) = start?;
+        let kek = derive(vault::clean_recovery_key(&recovery), kdf).await;
+        let old = self.with(|c| {
+            c.unlocking = false;
+            let old = vault::unwrap_recovery(&kek?, &wrapped);
+            if old.is_none() {
+                vault::record_failure(c.store()?)?;
+            }
+            old.ok_or_else(|| HttpError::coded(401, "That recovery key is incorrect", "BAD_PASSWORD"))
+        })?;
+        let kdf = new_kdf_params(if cred.is_short() { KdfKind::Pin } else { KdfKind::Password });
+        let kek = derive(next, kdf.clone()).await?;
+        self.with(|c| {
+            let key = vault::change_password_commit(c.store()?, &old, &previous, &kdf, &kek, cred)?;
+            c.quick.disarm();
+            let _ = c.auto.remove(before.as_deref());
+            c.restart_backups();
+            c.opened(tok, key)
+        })
     }
 
     async fn audit_report(&self, tok: Option<&str>) -> Result<Value> {
@@ -1430,7 +1636,7 @@ impl App {
         }
         let plan = self.with(|c| {
             let key = c.key_for(tok, true)?;
-            import_export::plan_export(c.store()?, &key, &types)
+            import_export::plan_export(c.store()?, &key, &types, format != "csv")
         })?;
         let file = match export_password {
             Some(p) => {
@@ -1449,7 +1655,9 @@ impl App {
     async fn import(&self, r: &Req, tok: Option<&str>) -> Result<Response> {
         let body = r.json(260 * MB)?;
         self.with(|c| c.key_for(tok, true))?;
-        let content = require_string(body.get("content"), "File content", MAX_BACKUP_CHARS)?;
+        // `data` (base64) for other apps' binary files, `content` for text ones.
+        let binary = body.get("data").and_then(|d| d.as_str()).map(crypto::b64_lenient);
+        let content = if binary.is_some() { String::new() } else { require_string(body.get("content"), "File content", MAX_BACKUP_CHARS)? };
         let password = match body.get("password") {
             Some(Value::String(s)) if !s.is_empty() => Some(require_string(body.get("password"), "File password", 1024)?),
             _ => None,
@@ -1462,6 +1670,14 @@ impl App {
             c.importing = true;
         }
         let result = async {
+            if let Some(data) = binary {
+                let parsed = tokio::task::spawn_blocking(move || import_export::read_binary(&data, password.as_deref())).await.map_err(|_| HttpError::internal())??;
+                return self.with(|c| {
+                    let key = c.key_for(tok, false)?;
+                    c.back_up(true);
+                    import_export::import_parsed(c.store()?, &key, parsed)
+                });
+            }
             let parsed = match import_export::inspect_import(&content, password.is_some())? {
                 import_export::ImportFile::Ready(p) => p,
                 import_export::ImportFile::Encrypted { kdf, data } => {
@@ -1471,6 +1687,7 @@ impl App {
             };
             self.with(|c| {
                 let key = c.key_for(tok, false)?;
+                c.back_up(true);
                 import_export::import_parsed(c.store()?, &key, parsed)
             })
         }
@@ -1492,8 +1709,9 @@ fn hmac_b64(key: &str, text: &str) -> String {
     base64::engine::general_purpose::STANDARD.encode(mac.finalize().into_bytes())
 }
 
+/// The browser extension, or Keys in macOS AutoFill (mac/autofill). A web page can't send either.
 fn is_extension_origin(o: &str) -> bool {
-    o.strip_prefix("chrome-extension://").is_some_and(|id| id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)))
+    o == "keys-autofill://macos" || o.strip_prefix("chrome-extension://").is_some_and(|id| id.len() == 32 && id.bytes().all(|b| (b'a'..=b'p').contains(&b)))
 }
 
 fn clean_name(raw: Option<&Value>) -> String {
@@ -1534,7 +1752,13 @@ pub fn matches_site(entry_url: &str, page_url: &str) -> bool {
     }
     let want = bare_host(&saved);
     let host = bare_host(&page);
-    host == want || (want.contains('.') && host.ends_with(&format!(".{want}")))
+    // Subdomains too, unless the saved host is one many people share (github.io, co.uk).
+    host == want || (want.contains('.') && host.ends_with(&format!(".{want}")) && !crate::passkeys::is_public_suffix(&want))
+}
+
+/// Any of a login's websites.
+pub fn matches_entry(d: &EntryData, page_url: &str) -> bool {
+    std::iter::once(&d.url).chain(&d.urls).any(|u| matches_site(u, page_url))
 }
 
 impl App {
@@ -1666,10 +1890,10 @@ impl App {
                 let all = q("all") == "1";
                 let mut logins: Vec<(bool, String, Value)> = vault::list_entries(c.store()?, &key)?
                     .into_iter()
-                    .filter(|e| e.data.kind == "login" && (!e.data.username.is_empty() || !e.data.password.is_empty()))
+                    .filter(|e| e.data.kind == "login" && (!e.data.username.is_empty() || !e.data.password.is_empty() || !e.data.totp.is_empty()))
                     .map(|e| {
-                        let matches = !url.is_empty() && matches_site(&e.data.url, &url);
-                        let v = json!({ "id": e.id, "title": e.data.title, "username": e.data.username, "url": e.data.url, "icon": e.data.icon, "matches": matches });
+                        let matches = !url.is_empty() && matches_entry(&e.data, &url);
+                        let v = json!({ "id": e.id, "title": e.data.title, "username": e.data.username, "url": e.data.url, "icon": e.data.icon, "hasTotp": !e.data.totp.is_empty(), "matches": matches });
                         (matches, e.data.title, v)
                     })
                     .filter(|(m, _, _)| all || *m)
@@ -1685,10 +1909,103 @@ impl App {
                     let id = require_string(body.get("id"), "Item", 64)?;
                     let url = require_string(body.get("url"), "Page address", 4096)?;
                     let entry = vault::get_entry(c.store()?, &key, &id)?;
-                    if entry.data.kind != "login" || !matches_site(&entry.data.url, &url) {
+                    if entry.data.kind != "login" || !matches_entry(&entry.data, &url) {
                         return Err(HttpError::coded(403, "That login isn’t for this site", "WRONG_SITE"));
                     }
-                    Ok(json!({ "username": entry.data.username, "password": entry.data.password }))
+                    Ok(json!({ "username": entry.data.username, "password": entry.data.password, "code": crate::totp::code_for(&entry.data.totp, now_ms()) }))
+                })
+            }
+            // Cards and people for checkout and address forms: names and last digits only.
+            ["wallet"] if get => self.with(|c| {
+                self.pairing_of(c, r, proof)?;
+                let key = ext_key(c, false)?;
+                let mut items: Vec<EntryData> = vec![];
+                let mut ids = HashMap::new();
+                for e in vault::list_entries(c.store()?, &key)?.into_iter().filter(|e| matches!(e.data.kind.as_str(), "card" | "identity")) {
+                    ids.insert(items.len(), e.id);
+                    items.push(e.data);
+                }
+                let mut out: Vec<(String, Value)> = items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, d)| {
+                        let subtitle = crate::details::subtitle(&d.kind, &d.details);
+                        (d.title.clone(), json!({ "id": ids[&i], "type": d.kind, "title": d.title, "subtitle": subtitle, "icon": d.icon }))
+                    })
+                    .collect();
+                out.sort_by(|a, b| crate::util::locale_cmp(&a.0, &b.0));
+                Ok(json!({ "items": out.into_iter().map(|o| o.1).collect::<Vec<_>>() }))
+            }),
+            // One card or identity, after the person picked it. Never a card's PIN, and never over plain http.
+            ["wallet", "fill"] if post => {
+                let body = r.json(64 * 1024)?;
+                self.with(|c| {
+                    self.pairing_of(c, r, proof)?;
+                    let key = ext_key(c, true)?;
+                    let page = site_of(&require_string(body.get("url"), "Page address", 4096)?, false);
+                    if !page.is_some_and(|p| p.scheme() == "https" || matches!(p.host_str(), Some("localhost" | "127.0.0.1"))) {
+                        return Err(HttpError::coded(403, "This page isn’t secure (no https), so Keys won’t fill cards or addresses here", "NOT_SECURE"));
+                    }
+                    let entry = vault::get_entry(c.store()?, &key, &require_string(body.get("id"), "Item", 64)?)?;
+                    if !matches!(entry.data.kind.as_str(), "card" | "identity") {
+                        return Err(HttpError::new(400, "Only cards and identities can be filled here"));
+                    }
+                    let mut details = entry.data.details;
+                    details.shift_remove("pin");
+                    Ok(json!({ "type": entry.data.kind, "details": details }))
+                })
+            }
+            // Which saved passkeys a sign-in could use. Asking says nothing to the page (the extension shows them itself).
+            ["passkeys"] if post => {
+                let body = r.json(64 * 1024)?;
+                self.with(|c| {
+                    self.pairing_of(c, r, proof)?;
+                    let ask = PasskeyAsk::read(&body)?;
+                    let key = ext_key(c, false)?;
+                    let found = ask.find(c, &key)?;
+                    let list: Vec<Value> = found
+                        .into_iter()
+                        .map(|(e, p)| json!({ "credentialId": p.credential_id, "title": e.data.title, "username": if p.user_name.is_empty() { e.data.username } else { p.user_name }, "icon": e.data.icon }))
+                        .collect();
+                    Ok(json!({ "passkeys": list }))
+                })
+            }
+            // Makes a passkey and saves it: in the login it belongs to (same site and username), or a new one.
+            ["passkeys", "create"] if post => {
+                let body = r.json(64 * 1024)?;
+                self.with(|c| {
+                    self.pairing_of(c, r, proof)?;
+                    let key = ext_key(c, true)?;
+                    let ask = PasskeyAsk::read(&body)?;
+                    if !ask.ids.is_empty() && !ask.find(c, &key)?.is_empty() {
+                        return Err(HttpError::coded(409, "Keys already has a passkey for this account", "HAS_PASSKEY"));
+                    }
+                    let word = |k: &str| opt_string(body.get(k), 512);
+                    let user = word("userName");
+                    let (passkey, response) = crate::passkeys::create(&ask.rp_id, word("userHandle"), user.clone(), word("userDisplayName"), &ask.challenge, &ask.origin)?;
+                    let same = |e: &Entry| e.data.username.trim().to_lowercase() == user.trim().to_lowercase();
+                    let home = vault::list_entries(c.store()?, &key)?.into_iter().find(|e| e.data.kind == "login" && matches_entry(&e.data, &ask.url) && same(e));
+                    match home {
+                        Some(e) => {
+                            vault::patch_entry(c.store()?, &key, &e.id, |d| d.passkeys.push(passkey), None, true)?;
+                        }
+                        None => {
+                            let input = EntryInput::login(crate::util::js_slice(&ask.rp_id, 200), user.trim().into(), String::new(), ask.rp_id.clone());
+                            vault::create_entry(c.store()?, &key, input, vault::EntryExtras { passkeys: vec![passkey], ..Default::default() })?;
+                        }
+                    }
+                    Ok(response)
+                })
+            }
+            ["passkeys", "sign"] if post => {
+                let body = r.json(64 * 1024)?;
+                self.with(|c| {
+                    self.pairing_of(c, r, proof)?;
+                    let key = ext_key(c, true)?;
+                    let ask = PasskeyAsk::read(&body)?;
+                    let found = if ask.ids.len() == 1 { ask.find(c, &key)?.into_iter().next() } else { None };
+                    let (_, passkey) = found.ok_or_else(|| HttpError::new(404, "That passkey isn’t in Keys any more"))?;
+                    crate::passkeys::sign(&passkey, &ask.challenge, &ask.origin)
                 })
             }
             ["save", "check"] if post => {
@@ -1731,19 +2048,7 @@ impl App {
                     let created = vault::create_entry(
                         c.store()?,
                         &key,
-                        EntryInput {
-                            kind: "login".into(),
-                            title: crate::util::js_slice(&host, 200),
-                            username: username.trim().to_string(),
-                            password,
-                            url: saved_url,
-                            notes: String::new(),
-                            codes: String::new(),
-                            category_id: None,
-                            favorite: false,
-                            icon: String::new(),
-                            custom_fields: vec![],
-                        },
+                        EntryInput::login(crate::util::js_slice(&host, 200), username.trim().to_string(), password, saved_url),
                         Default::default(),
                     )?;
                     Ok(json!({ "status": "saved", "id": created.id }))
@@ -1758,7 +2063,7 @@ impl App {
                     if entry.data.kind != "login" {
                         return Err(HttpError::new(400, "Only logins can be copied here"));
                     }
-                    Ok(json!({ "username": entry.data.username, "password": entry.data.password }))
+                    Ok(json!({ "username": entry.data.username, "password": entry.data.password, "code": crate::totp::code_for(&entry.data.totp, now_ms()) }))
                 })
             }
             ["unlock"] if post => {
@@ -1783,6 +2088,7 @@ impl App {
                 self.rearm_pin(&key).await?;
                 self.with(|c| {
                     c.open_session(key);
+                    c.back_up(false);
                     Ok(json!({ "unlocked": true }))
                 })
             }
@@ -1807,6 +2113,37 @@ fn ext_key(c: &mut Core, touch: bool) -> Result<Key> {
     c.sessions.peek(touch, idle).ok_or_else(|| HttpError::coded(401, "Keys is locked", "LOCKED"))
 }
 
+/// What the extension sends about a page's passkey request.
+struct PasskeyAsk {
+    url: String,
+    rp_id: String,
+    origin: String,
+    challenge: String,
+    ids: Vec<String>,
+}
+
+impl PasskeyAsk {
+    fn read(body: &Value) -> Result<Self> {
+        let url = require_string(body.get("url"), "Page address", 4096)?;
+        let rp_id = require_string(body.get("rpId"), "Site", 253)?.to_lowercase();
+        let origin = crate::passkeys::origin_for(&url, &rp_id)?;
+        let ids = body.get("credentials").and_then(|c| c.as_array()).into_iter().flatten().filter_map(|c| c.as_str().map(String::from)).take(200).collect();
+        Ok(PasskeyAsk { url, rp_id, origin, challenge: opt_string(body.get("challenge"), 4096), ids })
+    }
+
+    fn find(&self, c: &mut Core, key: &[u8]) -> Result<Vec<(Entry, Passkey)>> {
+        let mut out = vec![];
+        for e in vault::list_entries(c.store()?, key)? {
+            for p in &e.data.passkeys {
+                if p.rp_id == self.rp_id && (self.ids.is_empty() || self.ids.contains(&p.credential_id)) {
+                    out.push((e.clone(), p.clone()));
+                }
+            }
+        }
+        Ok(out)
+    }
+}
+
 fn save_input(body: &Value) -> Result<(String, url::Url, String, String)> {
     let url = require_string(body.get("url"), "Page address", 4096)?;
     let site = site_of(&url, false).ok_or_else(|| HttpError::new(400, "Only websites can be saved"))?;
@@ -1815,20 +2152,16 @@ fn save_input(body: &Value) -> Result<(String, url::Url, String, String)> {
     Ok((url, site, username, password))
 }
 
-/// The saved login a submitted one would update: same username, saved for exactly this site.
+/// The saved login a submitted one would update: same username, one of its websites is exactly this site.
 fn login_for(c: &mut Core, key: &[u8], url: &str, username: &str) -> Result<Option<Entry>> {
     let page = site_of(url, false);
+    let here = |address: &String| match (site_of(address, true), &page) {
+        (Some(saved), Some(page)) => bare_host(&saved) == bare_host(page) && port_of(&saved) == port_of(page) && matches_site(address, url),
+        _ => false,
+    };
     Ok(vault::list_entries(c.store()?, key)?.into_iter().find(|e| {
-        let saved = site_of(&e.data.url, true);
-        match (&saved, &page) {
-            (Some(saved), Some(page)) => {
-                e.data.kind == "login"
-                    && bare_host(saved) == bare_host(page)
-                    && port_of(saved) == port_of(page)
-                    && matches_site(&e.data.url, url)
-                    && e.data.username.trim().to_lowercase() == username.trim().to_lowercase()
-            }
-            _ => false,
-        }
+        e.data.kind == "login"
+            && std::iter::once(&e.data.url).chain(&e.data.urls).any(here)
+            && e.data.username.trim().to_lowercase() == username.trim().to_lowercase()
     }))
 }

@@ -42,6 +42,9 @@ await add({ type: 'note', title: 'Wi-Fi at the office', notes: 'Network: Office-
 await add({ type: 'note', title: 'Passport details', notes: 'Expires in June 2031.', categoryId: cats.Travel, favorite: true });
 await add({ type: 'apiKey', title: 'Stripe test key', username: 'pk_test_51Hx', password: 'sk_test_sample_not_a_real_key_00', url: 'https://dashboard.stripe.com', categoryId: cats.Work });
 await add({ type: 'recovery', title: 'GitHub recovery codes', username: 'sample@example.com', codes: 'a1b2c-3d4e5\nf6g7h-8i9j0\nk1l2m-3n4o5\np6q7r-8s9t0\nu1v2w-3x4y5\nz6a7b-8c9d0', categoryId: cats.Work });
+await add({ type: 'login', title: 'Mail', username: 'sample@example.com', password: 'Tk7!wq9#Zp2^Lm', url: 'https://mail.example.com', urls: ['https://calendar.example.com'], totp: 'JBSWY3DPEHPK3PXP' });
+await add({ type: 'card', title: 'Everyday card', details: { holder: 'Sample Person', number: '4242 4242 4242 4242', expiry: '08/29', cvv: '123' }, categoryId: cats.Finance });
+await add({ type: 'identity', title: 'Home', details: { firstName: 'Sample', lastName: 'Person', email: 'sample@example.com', phone: '+44 20 7946 0000', address: '1 Example Street', city: 'London', postcode: 'EC1A 1BB', country: 'United Kingdom' } });
 const old = await add({ type: 'login', title: 'Old forum', username: 'sample', password: 'forum-pass-77', url: 'https://forum.example.net' });
 const old2 = await add({ type: 'note', title: 'Shopping list', notes: 'Milk' });
 await api('POST', '/entries/delete', { ids: [old.id, old2.id] }).catch(async () => { for (const e of [old, old2]) await api('DELETE', `/entries/${e.id}`); });

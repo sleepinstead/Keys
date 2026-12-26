@@ -13,7 +13,7 @@ use std::time::Duration;
 pub const APP_ID: i64 = 0x4b455953;
 pub const MEMORY: &str = ":memory:";
 
-const MIGRATIONS: [&str; 3] = [
+const MIGRATIONS: [&str; 4] = [
     "CREATE TABLE meta (
        key   TEXT PRIMARY KEY,
        value TEXT NOT NULL
@@ -32,6 +32,14 @@ const MIGRATIONS: [&str; 3] = [
      );",
     "ALTER TABLE entries ADD COLUMN deleted_at INTEGER;",
     "ALTER TABLE entries ADD COLUMN revision INTEGER;",
+    // Attached files, encrypted like items, apart from them so lists and audits don't read them.
+    "CREATE TABLE files (
+       id         TEXT PRIMARY KEY,
+       entry_id   TEXT NOT NULL,
+       blob       BLOB NOT NULL,
+       created_at INTEGER NOT NULL
+     );
+     CREATE INDEX files_entry ON files (entry_id);",
 ];
 
 /// Per-user config folder: `~/Library/Application Support/Keys` on a Mac (same as the Node server).
@@ -84,6 +92,18 @@ pub struct Row {
     pub updated_at: i64,
     pub deleted_at: Option<i64>,
     pub revision: Option<i64>,
+}
+
+#[derive(Clone, Debug)]
+pub struct FileRow {
+    pub id: String,
+    pub entry_id: String,
+    pub blob: Vec<u8>,
+    pub created_at: i64,
+}
+
+pub fn file_of(r: &rusqlite::Row) -> rusqlite::Result<FileRow> {
+    Ok(FileRow { id: r.get(0)?, entry_id: r.get(1)?, blob: r.get(2)?, created_at: r.get(3)? })
 }
 
 pub fn entry_revision(revision: Option<i64>, updated_at: i64, deleted_at: Option<i64>) -> i64 {
@@ -332,7 +352,7 @@ impl Store {
     /// Removes every item, category, setting and key, then compacts the file.
     pub fn wipe(&mut self) -> Result<()> {
         self.transaction(|s| {
-            for t in ["entries", "categories", "meta"] {
+            for t in ["files", "entries", "categories", "meta"] {
                 s.conn.execute_batch(&format!("DELETE FROM {t}"))?;
             }
             Ok(())
@@ -433,6 +453,50 @@ impl Store {
     pub fn delete(&mut self, table: Table, id: &str) -> Result<bool> {
         let n = self.write(|c| c.execute(&format!("DELETE FROM {} WHERE id = ?", table.name()), [id]))?;
         Ok(n > 0)
+    }
+
+    // ---- attached files
+
+    pub fn get_file(&mut self, id: &str) -> Result<Option<FileRow>> {
+        self.refresh();
+        Ok(self.conn.query_row("SELECT id, entry_id, blob, created_at FROM files WHERE id = ?", [id], file_of).optional()?)
+    }
+
+    /// One item's files, or every file.
+    pub fn file_ids(&mut self, entry_id: Option<&str>) -> Result<Vec<String>> {
+        self.refresh();
+        let mut st = self.conn.prepare("SELECT id FROM files WHERE ?1 IS NULL OR entry_id = ?1")?;
+        let ids = st.query_map([entry_id], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(ids)
+    }
+
+    pub fn put_file(&mut self, f: &FileRow) -> Result<()> {
+        self.write(|c| c.execute("INSERT OR REPLACE INTO files (id, entry_id, blob, created_at) VALUES (?, ?, ?, ?)", params![f.id, f.entry_id, f.blob, f.created_at]))?;
+        Ok(())
+    }
+
+    pub fn delete_file(&mut self, id: &str) -> Result<()> {
+        self.write(|c| c.execute("DELETE FROM files WHERE id = ?", [id]))?;
+        Ok(())
+    }
+
+    /// Replaces everything with what `other` (an up-to-date Keys database) holds.
+    pub fn replace_with(&mut self, other: &Path) -> Result<()> {
+        self.refresh();
+        self.conn.execute("ATTACH DATABASE ? AS other", [other.to_string_lossy()])?;
+        let result = self.transaction(|s| {
+            for (table, columns) in [
+                ("meta", "key, value"),
+                ("entries", "id, blob, created_at, updated_at, deleted_at, revision"),
+                ("categories", "id, blob, created_at, updated_at"),
+                ("files", "id, entry_id, blob, created_at"),
+            ] {
+                s.conn.execute_batch(&format!("DELETE FROM main.{table}; INSERT INTO main.{table} ({columns}) SELECT {columns} FROM other.{table};"))?;
+            }
+            Ok(())
+        });
+        let _ = self.conn.execute_batch("DETACH DATABASE other");
+        result
     }
 
     pub fn remember_purged<'a>(&mut self, ids: impl IntoIterator<Item = &'a String>) -> Result<()> {

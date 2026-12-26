@@ -13,8 +13,9 @@ import type { SessionManager } from './session.ts';
 import { validatePin } from './pin.ts';
 import type { QuickUnlock } from './pin.ts';
 import { checkStrength } from './strength.ts';
-import { HttpError, requireString, sanitizeCategoryName, sanitizeEntryInput } from './validate.ts';
-import { MIN_MASTER_LENGTH } from './vault.ts';
+import { cleanFileName, HttpError, requireString, sanitizeCategoryName, sanitizeEntryInput } from './validate.ts';
+import { MIN_MASTER_LENGTH, publicEntry } from './vault.ts';
+import { backUp, forgetBackups, listBackups, restoreFile, restoreInto } from './backups.ts';
 import { AutoUnlock } from './autoUnlock.ts';
 import type { Vault } from './vault.ts';
 import { CATEGORY_COLORS, ENTRY_TYPES, MASTER_PIN_LENGTHS } from '../shared/types.ts';
@@ -58,6 +59,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   };
   const opened = (req: Request, res: Response, key: Buffer) => {
     const sessionToken = sessions.open(key);
+    backUp(vault.store);
     res.json({ ...status(req), sessionToken, unlocked: true, expiresAt: sessions.expiresAt(), settings: vault.getSettings() });
   };
 
@@ -82,6 +84,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
         pin: null,
         credential: { type: 'password' },
         autoUnlock: false,
+        recoveryKit: false,
       };
     }
     const initialized = vault.isInitialized();
@@ -98,6 +101,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
       pin: pinStatus(),
       credential,
       autoUnlock: initialized && credential.type !== 'none' && auto.has(autoId()),
+      recoveryKit: initialized && vault.hasRecoveryKit(),
     };
   };
 
@@ -215,7 +219,38 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     keyFor(req);
     await requireCurrent(req);
     auto.remove(autoId());
+    const id = vault.store.getMeta('created_at');
     vault.store.wipe();
+    forgetBackups(id);
+    switched(req, res);
+  });
+
+  // ---- automatic backups
+
+  const vaultId = () => (storage.available ? vault.store.getMeta('created_at') : null);
+
+  /** Not secret (names, dates and sizes), and needed when the database itself can't be opened. */
+  api.get('/backups', (req, res) => {
+    if (storage.available && vault.isInitialized()) keyFor(req, false);
+    res.json(listBackups(vaultId()));
+  });
+
+  api.post('/backups', (req, res) => {
+    keyFor(req);
+    if (!backUp(vault.store, true)) throw new HttpError(500, 'Keys couldn’t save a backup. Check the free space on this computer');
+    res.json(listBackups(vaultId()));
+  });
+
+  /** Goes back to a backup. Keys locks: the vault opens with the password it had then. */
+  api.post('/backups/restore', json, async (req, res) => {
+    if (!storage.available) {
+      restoreFile(storage.info().path, req.body?.name);
+      storage.retry();
+    } else {
+      if (vault.isInitialized()) keyFor(req);
+      await requireCurrent(req);
+      restoreInto(vault.store, req.body?.name);
+    }
     switched(req, res);
   });
 
@@ -255,6 +290,50 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
       throw new HttpError(401, `Wrong PIN. ${left} ${left === 1 ? 'try' : 'tries'} left before the master password is needed.`, 'BAD_PIN');
     }
     opened(req, res, key);
+  });
+
+  /** Forgot the password: the emergency kit's key, and what the vault should open with from now on. */
+  api.post('/unlock/recovery', json, async (req, res) => {
+    if (!vault.isInitialized()) throw new HttpError(409, 'Setup isn’t finished yet');
+    const recoveryKey = requireString(req.body?.recoveryKey, 'Recovery key', 200);
+    const next = requireString(req.body?.next, 'New password', 1024);
+    const credential = checkCredential(next, req.body?.type);
+    const before = autoId();
+    const key = await vault.recover(recoveryKey, next, credential);
+    credentialChanged(before);
+    opened(req, res, key);
+  });
+
+  /** What was saved under the old key stops working; older backups would still open with the old password. */
+  const credentialChanged = (before: string | null) => {
+    quick.disarm();
+    try {
+      auto.remove(before);
+    } catch (err) {
+      console.warn('Could not remove automatic unlock:', err instanceof Error ? err.name : 'unknown');
+    }
+    forgetBackups(vaultId());
+    backUp(vault.store, true);
+  };
+
+  /** A new emergency kit. The key is in this answer only; any earlier kit stops working. */
+  api.post('/recovery-kit', json, async (req, res) => {
+    keyFor(req);
+    const type = vault.credential().type;
+    if (type === 'none') throw new HttpError(409, 'This vault opens without a password, so it needs no emergency kit');
+    const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
+    const name = CREDENTIAL_LABELS[type];
+    if (!current) throw new HttpError(400, `Enter your ${name}`);
+    if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
+    keyFor(req);
+    const recoveryKey = await vault.createRecoveryKey(() => keyFor(req, false));
+    res.json({ recoveryKey, path: storage.info().path, createdAt: Date.now() });
+  });
+
+  api.delete('/recovery-kit', (req, res) => {
+    keyFor(req);
+    vault.store.deleteMeta('recovery');
+    res.json(status(req));
   });
 
   /** Opens without a PIN or password when this computer was told to (Settings). */
@@ -387,12 +466,12 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   });
 
   api.get('/entries/:id', (req, res) => {
-    res.json(vault.getEntry(keyFor(req), req.params.id));
+    res.json(publicEntry(vault.getEntry(keyFor(req), req.params.id)));
   });
 
   api.post('/entries', json, (req, res) => {
     const key = keyFor(req);
-    res.status(201).json(vault.createEntry(key, sanitizeEntryInput(req.body)));
+    res.status(201).json(publicEntry(vault.createEntry(key, sanitizeEntryInput(req.body))));
   });
 
   api.put('/entries/:id', json, (req, res) => {
@@ -409,7 +488,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
       }
       return vault.updateEntry(key, req.params.id, input);
     });
-    res.json(entry);
+    res.json(publicEntry(entry));
   });
 
   api.delete('/entries/:id', (req, res) => {
@@ -495,11 +574,36 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     const automatic = req.body?.onlyIfEmpty === true;
     const expectedUrl = req.body?.expectedUrl;
     vault.patchEntryData(key, req.params.id, { icon }, automatic ? (d) => !d.icon && (expectedUrl === undefined || d.url === expectedUrl) : undefined, !automatic);
-    res.json(vault.getEntry(key, req.params.id));
+    res.json(publicEntry(vault.getEntry(key, req.params.id)));
   });
 
   api.delete('/entries/:id/history', (req, res) => {
-    res.json(vault.clearHistory(keyFor(req), req.params.id));
+    res.json(publicEntry(vault.clearHistory(keyFor(req), req.params.id)));
+  });
+
+  // ---- attached files (base64 in JSON: 10 MB grows to about 14)
+
+  const fileJson = express.json({ limit: '15mb' });
+  api.post('/entries/:id/files', fileJson, (req, res) => {
+    const key = keyFor(req);
+    if (typeof req.body?.data !== 'string') throw new HttpError(400, 'Choose a file');
+    res.status(201).json(publicEntry(vault.addFile(key, String(req.params.id), cleanFileName(req.body.name), Buffer.from(req.body.data, 'base64'))));
+  });
+
+  api.get('/entries/:id/files/:file', (req, res) => {
+    const { name, data } = vault.readFile(keyFor(req), req.params.id, req.params.file);
+    res.json({ name, data: data.toString('base64') });
+  });
+
+  api.delete('/entries/:id/files/:file', (req, res) => {
+    res.json(publicEntry(vault.removeFile(keyFor(req), req.params.id, req.params.file)));
+  });
+
+  api.delete('/entries/:id/passkeys/:credential', (req, res) => {
+    const key = keyFor(req);
+    const left = vault.getEntry(key, req.params.id).passkeys.filter((p) => p.credentialId !== req.params.credential);
+    vault.patchEntryData(key, req.params.id, { passkeys: left }, undefined, true);
+    res.json(publicEntry(vault.getEntry(key, req.params.id)));
   });
 
   // --------------------------------------------------------- categories
@@ -556,11 +660,10 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     const hadAuto = auto.has(before);
     const key = await vault.changePassword(current, next, credential);
     // The database already uses the new key. Update the session before deriving a quick-unlock key.
-    quick.disarm();
+    credentialChanged(before);
     const pin = vault.readPin(key);
     if (hadAuto) {
       try {
-        auto.remove(before);
         const after = autoId();
         if (after && currentType !== 'none' && credential.type !== 'none') auto.save(after, key);
       } catch (err) {
@@ -675,11 +778,14 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   let importing = false;
   api.post('/import', bigJson, async (req, res) => {
     keyFor(req);
-    const content = requireString(req.body?.content, 'File content', MAX_BACKUP_CHARS);
+    // `data` (base64) for other apps' binary files, `content` for text ones.
+    const binary = typeof req.body?.data === 'string' && req.body.data !== '';
+    const content = binary ? Buffer.from(req.body.data, 'base64') : requireString(req.body?.content, 'File content', MAX_BACKUP_CHARS);
     const password = typeof req.body?.password === 'string' && req.body.password ? requireString(req.body.password, 'File password', 1024) : undefined;
     if (importing) throw new HttpError(429, 'Another import is still running');
     importing = true;
     try {
+      if (vault.store.getMeta('created_at')) backUp(vault.store, true); // so an import can be undone
       // importVault awaits key derivation for encrypted files before it touches the vault key,
       // so hand it a getter that re-validates the session at that point.
       res.json(await importVault(vault, () => keyFor(req, false), content, password));

@@ -192,3 +192,25 @@ original's durations and curves and by watching it, not by measuring frames of b
 | K12 | Backup: export encrypted / JSON / CSV, import with every format | [x] | Exported encrypted, JSON and CSV; imported encrypted, CSV and Bitwarden. Dropping a file onto the box not tried. |
 | K13 | Updates row | [x] | Every state shown; a check says it couldn't reach the feed. |
 | K14 | Categories: enable, manage dialog | [x] | Side by side and used. |
+
+## L. Added in both apps
+
+| # | What | State | Evidence |
+|---|---|---|---|
+| L1 | Two-factor codes: live, copy, fill | [x] | Copied in the app, filled in Chromium, also into six separate boxes. |
+| L2 | Cards and identities | [x] | Made, edited, and filled in Chromium; a hidden field stayed empty. |
+| L3 | Several websites per login, attached files | [x] | Extra website saved; a file saved back out byte for byte. |
+| L4 | Emergency kit | [~] | Made, then opened a vault with its key. The Mac's print panel was not opened. |
+| L5 | Automatic backups | [x] | Made and restored. |
+| L6 | Imports: 1Password, LastPass, KeePass, Bitwarden cards and identities | [x] | Server tests for each; KeePass also through the dialog. |
+| L7 | Passkeys | [x] | Chromium made one, signed in with it, and the signature verified, against both servers. Not tried on a public site. |
+| L8 | Extension: shortcut, right-click menu, embedded forms | [~] | All run in Chromium; the shortcut and menu were triggered by script, not by hand. |
+
+## M. Only in the Mac app
+
+| # | What | State | Evidence |
+|---|---|---|---|
+| M1 | Touch ID on the lock screen, with Apple's own mark inside the dial | [x] | Shown in light, dark and after Lock. Apple's mark ends its request if anything scales it, so nothing around it does. The owner tried it in the built app and confirmed it looks right. |
+| M2 | Locks when the Mac sleeps or its screen locks | [~] | Tested by sending the same notice, not by sleeping the Mac. |
+| M3 | Menu bar, search shortcut, open at login | [~] | Menu and shortcut used; open at login needs the installed app. |
+| M4 | Notarization, and AutoFill in Safari and other apps | [ ] | Ready but needs a paid Apple Developer account; see README.md. The AutoFill part's connection to Keys was tested (pair, list, fill, wrong site, wrong key, locked). |

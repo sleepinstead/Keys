@@ -1,6 +1,7 @@
 import type {
   EntryType,
   AuditReport,
+  AutoBackup,
   BrowserPairing,
   Category,
   CategoryColor,
@@ -113,6 +114,12 @@ export const api = {
   unlockAuto: () => request<VaultStatus>('POST', '/unlock/auto'),
   setAutoUnlock: (current: string) => request<VaultStatus>('POST', '/auto-unlock', { current }),
   removeAutoUnlock: () => request<VaultStatus>('DELETE', '/auto-unlock'),
+  unlockRecovery: (recoveryKey: string, next: string) => request<VaultStatus>('POST', '/unlock/recovery', { recoveryKey, next, type: 'password' }),
+  createRecoveryKit: (current: string) => request<{ recoveryKey: string; path: string; createdAt: number }>('POST', '/recovery-kit', { current }),
+  removeRecoveryKit: () => request<VaultStatus>('DELETE', '/recovery-kit'),
+  backups: () => request<AutoBackup[]>('GET', '/backups'),
+  backUpNow: () => request<AutoBackup[]>('POST', '/backups'),
+  restoreBackup: (name: string, current?: string) => request<VaultStatus>('POST', '/backups/restore', { name, current }),
   setPin: (pin: string, masterPassword: string) => request<{ pin: PinStatus }>('POST', '/pin', { pin, masterPassword }),
   removePin: () => request<{ pin: null }>('DELETE', '/pin'),
   lock: () => {
@@ -140,6 +147,11 @@ export const api = {
     request<Entry>('PUT', `/entries/${id(entryId)}/icon`, { icon, onlyIfEmpty: true, expectedUrl }),
   clearHistory: (entryId: string) => request<Entry>('DELETE', `/entries/${id(entryId)}/history`),
 
+  addFile: (entryId: string, name: string, data: string) => request<Entry>('POST', `/entries/${id(entryId)}/files`, { name, data }),
+  readFile: (entryId: string, fileId: string) => request<{ name: string; data: string }>('GET', `/entries/${id(entryId)}/files/${id(fileId)}`),
+  removeFile: (entryId: string, fileId: string) => request<Entry>('DELETE', `/entries/${id(entryId)}/files/${id(fileId)}`),
+  removePasskey: (entryId: string, credentialId: string) => request<Entry>('DELETE', `/entries/${id(entryId)}/passkeys/${id(credentialId)}`),
+
   categories: () => request<Category[]>('GET', '/categories'),
   createCategory: (name: string) => request<Category>('POST', '/categories', { name }),
   renameCategory: (catId: string, name: string) => request<Category>('PUT', `/categories/${id(catId)}`, { name }),
@@ -156,8 +168,9 @@ export const api = {
 
   exportVault: (format: ExportFormat, masterPassword: string, exportPassword?: string, types?: EntryType[]) =>
     request<ExportResult>('POST', '/export', { format, masterPassword, exportPassword, types }),
-  importVault: (content: string, password?: string) =>
-    request<ImportResult>('POST', '/import', { content, password }),
+  /** Text files as they are; 1Password and KeePass files (binary) as base64. */
+  importVault: (file: { content: string } | { data: string }, password?: string) =>
+    request<ImportResult>('POST', '/import', { ...file, password }),
 };
 
 /** True when a request failed only because the vault locked (the lock screen already says so). */

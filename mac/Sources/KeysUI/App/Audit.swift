@@ -24,7 +24,8 @@ import SwiftUI
         if env["KEYS_AUDIT_REDUCED"] == "1" { Motion.forceReduced = true }
         let size = (env["KEYS_AUDIT_SIZE"] ?? "1180x780").split(separator: "x").compactMap { Double($0) }
         w.setContentSize(NSSize(width: size[0], height: size[1]))
-        w.setFrameOrigin(NSPoint(x: 40, y: 40))
+        // The sensor gives up when its mark is covered by another window: off the screen nothing covers it.
+        w.setFrameOrigin(NSPoint(x: env["KEYS_AUDIT_TOUCH"] == nil ? 40 : -4000, y: 40))
         if let t = env["KEYS_AUDIT_THEME"] { theme = NSAppearance(named: t == "dark" ? .darkAqua : .aqua); w.appearance = theme }
         w.orderBack(nil)
         Task { await run(); NSApp.terminate(nil) }
@@ -179,6 +180,21 @@ import SwiftUI
             case "away": arg == "on" ? AppModel.shared.holdToasts(.away, true) : AppModel.shared.holdToasts(.away, false)
             case "theme": AppModel.shared.apply(appearance: arg); win.appearance = nil; theme = nil
             case "update": AppModel.shared.updates.pretend(arg)
+            case "activate":
+                NSApp.activate()
+                await sleep(900)
+                // Windows of other processes that belong to a Touch ID prompt would show up here.
+                let on = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []).compactMap { $0[kCGWindowOwnerName as String] as? String }
+                print("active: \(NSApp.isActive), windows of: \(Set(on).sorted())")
+            case "sleep": AppModel.shared.sleep()
+            case "thismac":
+                // Puts every setting back: they live in this Mac's preferences.
+                let m = ThisMac.shared, was = (m.menuBar, m.shortcut)
+                m.setMenuBar(true)
+                print("menu bar: \(m.menuBar), quits on close: \((NSApp.delegate as? NSApplicationDelegate)?.applicationShouldTerminateAfterLastWindowClosed?(NSApp) ?? true), shortcuts: \(ThisMac.shortcuts.map { "\($0.label) \(m.setShortcut($0.value))" })")
+                let menu = NSMenu(); m.menuNeedsUpdate(menu); print("menu: \(menu.items.map { $0.isSeparatorItem ? "-" : $0.title + ($0.isEnabled ? "" : " (off)") })")
+                await sleep(600); shot("menubar")
+                m.setMenuBar(was.0); m.setShortcut(was.1)
             case "js": continue
             case "state": state(arg)
             case "say": print(arg, FocusCenter.shared.current?.label ?? "-", terminator: " · ")

@@ -11,8 +11,10 @@ import { useConfirm, useSettings, useToast } from '../context.tsx';
 import { collapse } from '../motion.ts';
 import { normalizeIcon } from '../icon.ts';
 import { loadSiteIcon, siteIconOrigin, useDraftSiteIcon } from '../siteIcons.ts';
-import { CATEGORY_COLORS } from '../../shared/types.ts';
+import { CATEGORY_COLORS, MAX_WEBSITES } from '../../shared/types.ts';
 import type { Category, CustomField, Entry, EntryInput, EntryType, CategoryColor } from '../../shared/types.ts';
+import { detailFields, tidyExpiry } from '../../shared/details.ts';
+import { parseTotp } from '../../shared/totp.ts';
 import { FIELD_LABELS, hostname, modKey, TYPE_LABELS } from '../util.ts';
 import { Generator } from './Generator.tsx';
 import { Select } from './Select.tsx';
@@ -28,7 +30,7 @@ export interface EditorState {
 }
 
 function blank(type: EntryType, categoryId: string | null): EntryInput {
-  return { type, title: '', username: '', password: '', url: '', notes: '', codes: '', categoryId, favorite: false, icon: '', customFields: [] };
+  return { type, title: '', username: '', password: '', url: '', notes: '', codes: '', categoryId, favorite: false, icon: '', customFields: [], totp: '', urls: [], details: {} };
 }
 
 /** The item's picture: click it to upload an image, use the website's own icon, or go back to the letter. */
@@ -53,7 +55,7 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
   };
 
   const items: MenuItem[] = [
-    ...(type !== 'note'
+    ...(type !== 'note' && type !== 'card' && type !== 'identity'
       ? [
           {
             label: 'Website icon',
@@ -154,8 +156,8 @@ function IconPicker({ icon, title, type, url, onChange }: { icon: string; title:
 const soon = (icon: Promise<string>) => Promise.race([icon, new Promise<string>((done) => setTimeout(done, 1500, ''))]);
 
 function toInput(e: Entry): EntryInput {
-  const { type, title, username, password, url, notes, codes, categoryId, favorite, icon, customFields } = e;
-  return { type, title, username, password, url, notes, codes, categoryId, favorite, icon, customFields };
+  const { type, title, username, password, url, notes, codes, categoryId, favorite, icon, customFields, totp, urls, details } = e;
+  return { type, title, username, password, url, notes, codes, categoryId, favorite, icon, customFields, totp, urls, details };
 }
 
 /** Add or edit an item in a dialog. Escape, the close button and the overlay all ask before discarding edits. */
@@ -302,10 +304,12 @@ function EditorForm({
   const fid = (name: string) => `${uid}-${name}`;
 
   const labels = FIELD_LABELS[form.type];
+  const fields = detailFields(form.type);
+  const hasSite = form.type !== 'note' && !fields.length;
   const hasSecret = form.type === 'login' || form.type === 'apiKey';
   const strength = useStrength(form.type === 'login' ? form.password : '', [form.username, form.title, hostname(form.url)]);
   const dirty = JSON.stringify(form) !== JSON.stringify(initial);
-  const iconOrigin = form.type !== 'note' && !hideIcons[form.type] && !form.icon ? siteIconOrigin(form.url) : '';
+  const iconOrigin = hasSite && !hideIcons[form.type] && !form.icon ? siteIconOrigin(form.url) : '';
   const previewIcon = preview?.origin === iconOrigin ? preview.icon : '';
   const loadDraftIcon = useDraftSiteIcon(iconOrigin, (origin, icon) => setPreview({ origin, icon }));
 
@@ -336,11 +340,14 @@ function EditorForm({
       const cleaned = {
         ...form,
         icon: form.icon || previewIcon || (iconOrigin ? await soon(loadDraftIcon(iconOrigin)) : ''),
-        username: keep(t !== 'note', form.username),
+        username: keep(hasSite, form.username),
         password: keep(t === 'login' || t === 'apiKey', form.password),
-        url: keep(t !== 'note', form.url),
+        url: keep(hasSite, form.url),
         notes: keep(t === 'note' || Boolean(entry?.notes), form.notes),
         codes: keep(t === 'recovery', form.codes.split('\n').map((c) => c.trim()).filter(Boolean).join('\n')),
+        totp: keep(t === 'login', form.totp.trim()),
+        urls: t === 'login' || !drop ? form.urls.map((u) => u.trim()).filter(Boolean) : [],
+        details: fields.length ? { ...form.details, ...(form.details.expiry ? { expiry: tidyExpiry(form.details.expiry) } : {}) } : {},
         // Secure notes have no extra fields: a new note doesn't keep ones hidden by switching its kind.
         customFields: drop && t === 'note' ? [] : form.customFields.filter((f) => f.label.trim() || f.value),
       };
@@ -384,7 +391,7 @@ function EditorForm({
               // Focused by the dialog one frame after it opens, so the dialog paints first (no hitch).
               data-autofocus
               autoComplete="off"
-              placeholder={form.type === 'login' ? 'e.g. GitHub' : form.type === 'apiKey' ? 'e.g. Stripe live key' : form.type === 'note' ? 'e.g. Wi-Fi details' : 'e.g. Google account'}
+              placeholder={form.type === 'login' ? 'e.g. GitHub' : form.type === 'apiKey' ? 'e.g. Stripe live key' : form.type === 'note' ? 'e.g. Wi-Fi details' : form.type === 'card' ? 'e.g. Everyday card' : form.type === 'identity' ? 'e.g. Home address' : 'e.g. Google account'}
               value={form.title}
               onChange={(e) => set('title', e.target.value)}
             />
@@ -403,7 +410,34 @@ function EditorForm({
         <motion.section key={form.type} className="editor-section" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}>
           <h3 className="editor-section-title">Details</h3>
 
-          {form.type !== 'note' && (
+          {fields.length > 0 && (
+            <div className="field-pair">
+              {fields.map((f) => (
+                <Field key={f.key} label={f.label} htmlFor={fid(`d-${f.key}`)}>
+                  <div className={f.secret ? 'input-icon' : undefined}>
+                    <Input
+                      id={fid(`d-${f.key}`)}
+                      className={`input${f.mono ? ' input-mono' : ''}`}
+                      type={f.secret && !showPassword ? 'password' : 'text'}
+                      autoComplete="off"
+                      spellCheck={false}
+                      maxLength={300}
+                      placeholder={f.placeholder}
+                      value={form.details[f.key] ?? ''}
+                      onChange={(e) => set('details', { ...form.details, [f.key]: e.target.value })}
+                    />
+                    {f.secret && (
+                      <IconButton label={showPassword ? `Hide ${f.label.toLowerCase()}` : `Show ${f.label.toLowerCase()}`} className="input-icon-trail" onClick={() => setShowPassword(!showPassword)}>
+                        {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                      </IconButton>
+                    )}
+                  </div>
+                </Field>
+              ))}
+            </div>
+          )}
+
+          {hasSite && (
             <div className="field-pair">
               <Field label={labels.username} htmlFor={fid('username')}>
                 <Input
@@ -420,6 +454,34 @@ function EditorForm({
               <Field label={labels.url} htmlFor={fid('url')}>
                 <Input id={fid('url')} className="input" inputMode="url" autoComplete="off" spellCheck={false} placeholder="example.com" value={form.url} onChange={(e) => set('url', e.target.value)} />
               </Field>
+            </div>
+          )}
+
+          {form.type === 'login' && (form.url || form.urls.length > 0) && (
+            <div className="more-sites">
+              {form.urls.map((u, i) => (
+                <div key={i} className="more-site">
+                  <input
+                    className="input"
+                    aria-label={`Website ${i + 2}`}
+                    inputMode="url"
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder="another-site.com"
+                    autoFocus={!u}
+                    value={u}
+                    onChange={(e) => set('urls', form.urls.map((x, j) => (j === i ? e.target.value : x)))}
+                  />
+                  <IconButton label={`Remove website ${i + 2}`} onClick={() => set('urls', form.urls.filter((_, j) => j !== i))}>
+                    <X size={16} />
+                  </IconButton>
+                </div>
+              ))}
+              {form.urls.length < MAX_WEBSITES && (
+                <Button variant="ghost" size="sm" icon={<Plus size={14} />} onClick={() => set('urls', [...form.urls, ''])}>
+                  Add website
+                </Button>
+              )}
             </div>
           )}
 
@@ -467,6 +529,26 @@ function EditorForm({
               </AnimatePresence>
               {entry && entry.password && form.password !== entry.password && <p className="field-hint">The old one is kept in this item’s password history.</p>}
             </div>
+          )}
+
+          {form.type === 'login' && (
+            <Field
+              label="Two-factor key"
+              htmlFor={fid('totp')}
+              hint={form.totp.trim() && !parseTotp(form.totp) ? <span className="text-danger">Keys can’t read this. Paste the setup key or the otpauth:// link the site shows.</span> : undefined}
+            >
+              <Input
+                id={fid('totp')}
+                className="input input-mono"
+                type={showPassword ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={2048}
+                placeholder="Setup key from the site"
+                value={form.totp}
+                onChange={(e) => set('totp', e.target.value)}
+              />
+            </Field>
           )}
 
           {form.type === 'recovery' && (

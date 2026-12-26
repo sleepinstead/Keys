@@ -358,3 +358,212 @@ fn site_matching_follows_the_node_rules() {
     assert!(!matches_site("example.com:8443", "https://example.com/"));
     assert!(!matches_site("accounts.example.com", "https://example.com/"));
 }
+
+// ===================================================================== features (web/test/features.test.ts)
+
+fn fixture(name: &str) -> String {
+    let file = format!("{}/../../web/test/fixtures/{name}", env!("CARGO_MANIFEST_DIR"));
+    base64::engine::general_purpose::STANDARD.encode(std::fs::read(file).unwrap())
+}
+
+async fn new_vault(app: &Arc<App>) -> String {
+    let (s, v) = api(app, "POST", "/setup", Some(json!({ "password": WEB_PASSWORD })), None).await;
+    assert_eq!(s, 200, "{v}");
+    v["sessionToken"].as_str().unwrap().to_string()
+}
+
+async fn all_entries(app: &Arc<App>, t: Option<&str>) -> std::collections::HashMap<String, Value> {
+    let (_, list) = api(app, "GET", "/entries", None, t).await;
+    let mut out = std::collections::HashMap::new();
+    for e in list.as_array().unwrap() {
+        let (_, full) = api(app, "GET", &format!("/entries/{}", e["id"].as_str().unwrap()), None, t).await;
+        out.insert(full["title"].as_str().unwrap().to_string(), full);
+    }
+    out
+}
+
+#[test]
+fn two_factor_codes_match_the_standard() {
+    use keys_server::totp::{code_for, parse};
+    let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    let link = format!("otpauth://totp/x?secret={secret}&digits=8");
+    assert_eq!(code_for(&link, 59_000).unwrap(), "94287082");
+    assert_eq!(code_for(&link, 1_111_111_109_000).unwrap(), "07081804");
+    assert_eq!(code_for(&link, 20_000_000_000_000).unwrap(), "65353130");
+    let long = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZA";
+    assert_eq!(code_for(&format!("otpauth://totp/x?secret={long}&digits=8&algorithm=SHA256"), 59_000).unwrap(), "46119246");
+    assert_eq!(code_for("gezd gnbv-gy3t qojq gezd gnbv gy3t qojq", 59_000).unwrap(), "287082");
+    assert_eq!(code_for("steam://JBSWY3DPEHPK3PXP", 59_000).unwrap().len(), 5);
+    for bad in ["", "short", "otpauth://hotp/x?secret=JBSWY3DPEHPK3PXP", "otpauth://totp/x?secret=JBSWY3DPEHPK3PXP&digits=99", "not a key!", "ünïcödé"] {
+        assert!(parse(bad).is_none(), "{bad}");
+    }
+}
+
+#[test]
+fn a_shared_address_never_covers_the_people_under_it() {
+    use keys_server::app::matches_site;
+    assert!(matches_site("github.io", "https://github.io/"));
+    assert!(!matches_site("github.io", "https://someone.github.io/"));
+    assert!(!matches_site("co.uk", "https://bank.co.uk/"));
+    assert!(matches_site("me.github.io", "https://blog.me.github.io/"));
+}
+
+#[tokio::test]
+async fn cards_files_and_a_kit_through_the_api() {
+    let app = memory_app();
+    let token = new_vault(&app).await;
+    let t = Some(token.as_str());
+    let (s, card) = api(&app, "POST", "/entries", Some(json!({ "type": "card", "title": "Visa", "details": { "number": "4111 1111 1111 1111", "bogus": "x", "pin": "9876" } })), t).await;
+    assert_eq!((s, &card["details"]), (201, &json!({ "number": "4111 1111 1111 1111", "pin": "9876" })));
+    let (s, login) = api(&app, "POST", "/entries", Some(json!({ "type": "login", "title": "Site", "password": "pw", "url": "a.example", "urls": ["b.example", ""], "totp": "JBSWY3DPEHPK3PXP" })), t).await;
+    assert_eq!((s, &login["urls"]), (201, &json!(["b.example"])));
+    let (s, bad) = api(&app, "POST", "/entries", Some(json!({ "type": "login", "title": "Site", "totp": "nope!" })), t).await;
+    assert_eq!((s, bad["code"].as_str()), (400, Some("BAD_TOTP")));
+    let (_, list) = api(&app, "GET", "/entries", None, t).await;
+    let row = |title: &str| list.as_array().unwrap().iter().find(|e| e["title"] == title).unwrap().clone();
+    assert_eq!(row("Visa")["username"], "Visa •••• 1111");
+    assert_eq!(row("Site")["hasTotp"], true);
+
+    let id = login["id"].as_str().unwrap();
+    let data = base64::engine::general_purpose::STANDARD.encode("a private file");
+    let (s, e) = api(&app, "POST", &format!("/entries/{id}/files"), Some(json!({ "name": "../../etc/pass\u{0}wd", "data": data })), t).await;
+    assert_eq!((s, e["attachments"][0]["name"].as_str()), (201, Some("passwd")));
+    let file = e["attachments"][0]["id"].as_str().unwrap().to_string();
+
+    // A backup file carries the attached file.
+    let (_, backup) = api(&app, "POST", "/export", Some(json!({ "format": "json", "masterPassword": WEB_PASSWORD })), t).await;
+    let other = memory_app();
+    let ot = new_vault(&other).await;
+    let (s, r) = api(&other, "POST", "/import", Some(json!({ "content": backup["content"] })), Some(&ot)).await;
+    assert_eq!((s, r["imported"].as_i64()), (200, Some(2)), "{r}");
+    let copy = &all_entries(&other, Some(&ot)).await["Site"];
+    let (_, f) = api(&other, "GET", &format!("/entries/{id}/files/{}", copy["attachments"][0]["id"].as_str().unwrap()), None, Some(&ot)).await;
+    assert_eq!(f["data"], data);
+
+    let (s, _) = api(&app, "POST", "/recovery-kit", Some(json!({ "current": "wrong" })), t).await;
+    assert_eq!(s, 401);
+    let (_, kit) = api(&app, "POST", "/recovery-kit", Some(json!({ "current": WEB_PASSWORD })), t).await;
+    let recovery = kit["recoveryKey"].as_str().unwrap().to_lowercase().replace('-', " ");
+    let (_, status) = api(&app, "GET", "/status", None, None).await;
+    assert_eq!(status["recoveryKit"], true);
+    let next = "brand-new-secret-42-fox";
+    let (s, _) = api(&app, "POST", "/unlock/recovery", Some(json!({ "recoveryKey": "AAAA", "next": next })), None).await;
+    assert_eq!(s, 401);
+    let (s, v) = api(&app, "POST", "/unlock/recovery", Some(json!({ "recoveryKey": recovery, "next": next })), None).await;
+    assert_eq!((s, v["recoveryKit"].as_bool()), (200, Some(false)), "{v}");
+    let t = v["sessionToken"].as_str();
+    let (_, f) = api(&app, "GET", &format!("/entries/{id}/files/{file}"), None, t).await;
+    assert_eq!(f["data"], data, "files follow the new key");
+    let (s, _) = api(&app, "POST", "/unlock/recovery", Some(json!({ "recoveryKey": recovery, "next": WEB_PASSWORD })), None).await;
+    assert_eq!(s, 409, "a kit works once");
+    let (s, e) = api(&app, "DELETE", &format!("/entries/{id}/files/{file}"), None, t).await;
+    assert_eq!((s, e["attachments"].as_array().unwrap().len()), (200, 0));
+}
+
+#[tokio::test]
+async fn backups_go_back_and_replace_a_damaged_file() {
+    scratch_home();
+    let dir = tempfile::tempdir().unwrap().keep();
+    let file = dir.join("Mine.sqlite");
+    let make = || App::new(Options { db_file: Some(file.to_string_lossy().into()), port: PORT, assets: None, presence: false, updates: None });
+    let app = make();
+    let token = new_vault(&app).await;
+    let t = Some(token.as_str());
+    let (_, login) = api(&app, "POST", "/entries", Some(json!({ "type": "login", "title": "Before", "password": "pw" })), t).await;
+    let (s, made) = api(&app, "POST", "/backups", None, t).await;
+    assert_eq!(s, 200, "{made}");
+    let name = made[0]["name"].clone();
+    api(&app, "PUT", &format!("/entries/{}", login["id"].as_str().unwrap()), Some(json!({ "type": "login", "title": "After", "password": "pw" })), t).await;
+    let (s, _) = api(&app, "POST", "/backups/restore", Some(json!({ "name": "../Mine.sqlite", "current": WEB_PASSWORD })), t).await;
+    assert_eq!(s, 400);
+    let (s, v) = api(&app, "POST", "/backups/restore", Some(json!({ "name": name, "current": WEB_PASSWORD })), t).await;
+    assert_eq!((s, v["unlocked"].as_bool()), (200, Some(false)), "{v}");
+    let token = unlock(&app, WEB_PASSWORD).await;
+    let entries = all_entries(&app, Some(&token)).await;
+    assert!(entries.contains_key("Before") && entries.len() == 1);
+
+    drop(app);
+    std::fs::write(&file, "damaged").unwrap();
+    let app = make();
+    let (_, v) = api(&app, "GET", "/status", None, None).await;
+    assert_eq!(v["storage"]["available"], false, "{v}");
+    let (s, v) = api(&app, "POST", "/backups/restore", Some(json!({ "name": name })), None).await;
+    assert_eq!((s, v["initialized"].as_bool()), (200, Some(true)), "{v}");
+    unlock(&app, WEB_PASSWORD).await;
+    assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|f| f.file_name().to_string_lossy().ends_with(".damaged")));
+}
+
+#[tokio::test]
+async fn imports_other_apps_files() {
+    for name in ["keepass3.kdbx", "keepass4.kdbx"] {
+        let app = memory_app();
+        let token = new_vault(&app).await;
+        let t = Some(token.as_str());
+        let (_, v) = api(&app, "POST", "/import", Some(json!({ "data": fixture(name) })), t).await;
+        assert_eq!(v["code"], "NEEDS_PASSWORD");
+        let (_, v) = api(&app, "POST", "/import", Some(json!({ "data": fixture(name), "password": "wrong" })), t).await;
+        assert_eq!(v["code"], "BAD_PASSWORD", "{name} {v}");
+        let (s, v) = api(&app, "POST", "/import", Some(json!({ "data": fixture(name), "password": "fixture-password" })), t).await;
+        assert_eq!((s, v["source"].as_str(), v["imported"].as_i64()), (200, Some("KeePass"), Some(1)), "{v}");
+        let e = &all_entries(&app, t).await["Router"];
+        assert_eq!(json!([e["username"], e["password"], e["url"], e["urls"], e["notes"]]), json!(["admin", "n€w-pass", "https://router.example", ["https://router2.example"], "Line one\nLine <two> & três"]));
+        assert!(e["totp"].as_str().unwrap().starts_with("otpauth://"));
+        let fields: Vec<Value> = e["customFields"].as_array().unwrap().iter().map(|f| json!([f["label"], f["value"], f["hidden"]])).collect();
+        assert_eq!(json!(fields), json!([["Room", "Attic", false], ["Serial", "SN-1", true]]));
+        assert_eq!(e["history"][0]["password"], "old-pass");
+        assert_eq!(e["attachments"][0]["size"], 10);
+    }
+
+    let app = memory_app();
+    let token = new_vault(&app).await;
+    let t = Some(token.as_str());
+    let (s, v) = api(&app, "POST", "/import", Some(json!({ "data": fixture("onepassword.1pux") })), t).await;
+    assert_eq!((s, v["imported"].as_i64(), v["unsupported"].as_i64()), (200, Some(4), Some(1)), "{v}");
+    let by = all_entries(&app, t).await;
+    assert_eq!(json!([by["Shop"]["username"], by["Shop"]["password"], by["Shop"]["urls"], by["Shop"]["favorite"]]), json!(["ana", "pw-1", ["https://pay.shop.example"], true]));
+    assert_eq!(by["Visa"]["details"], json!({ "holder": "Ana Lima", "number": "4111111111111111", "expiry": "11/28", "cvv": "123", "pin": "9876" }));
+    assert_eq!(by["Me"]["details"], json!({ "firstName": "Ana", "email": "ana@example.com", "address": "Rua 1", "city": "Lisboa", "postcode": "1000", "country": "pt" }));
+    assert_eq!(by["Paper"]["attachments"][0]["name"], "scan.txt");
+
+    let card = "NoteType:Credit Card\nName on Card:Ana Lima\nType:Visa\nNumber:4111111111111111\nExpiration Date:December,2028\nNotes:first\nsecond";
+    let address = "NoteType:Address\nFirst Name:Ana\nBirthday:January,2,1990\nPhone:{\"\"num\"\":\"\"912345678\"\"}\nNotes:";
+    let csv = format!("url,username,password,totp,extra,name,grouping,fav\nhttps://a.example,ana,pw,JBSWY3DPEHPK3PXP,hi,A,Work,1\nhttp://sn,,,,\"{card}\",My card,,0\nhttp://sn,,,,\"{address}\",Person,,0\n");
+    let (_, v) = api(&app, "POST", "/import", Some(json!({ "content": csv })), t).await;
+    assert_eq!(v["imported"], 3, "{v}");
+    let by = all_entries(&app, t).await;
+    assert_eq!(by["My card"]["details"], json!({ "holder": "Ana Lima", "number": "4111111111111111", "expiry": "12/28" }));
+    assert_eq!(by["My card"]["notes"], "first\nsecond");
+    assert_eq!(by["Person"]["details"], json!({ "firstName": "Ana", "phone": "912345678", "birthday": "1990-01-02" }));
+
+    // Everything again from Keys' own CSV.
+    let (_, out) = api(&app, "POST", "/export", Some(json!({ "format": "csv", "masterPassword": WEB_PASSWORD })), t).await;
+    let other = memory_app();
+    let ot = new_vault(&other).await;
+    let (_, v) = api(&other, "POST", "/import", Some(json!({ "content": out["content"] })), Some(&ot)).await;
+    assert_eq!(v["imported"], 7, "{v}");
+    let back = all_entries(&other, Some(&ot)).await;
+    assert_eq!(back["Visa"]["details"], by["Visa"]["details"]);
+    assert_eq!(back["Shop"]["urls"], by["Shop"]["urls"]);
+}
+
+#[test]
+fn passkeys_verify_and_stay_on_their_site() {
+    use keys_server::passkeys::{create, origin_for, sign};
+    use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
+    use p256::pkcs8::DecodePublicKey;
+    use sha2::{Digest, Sha256};
+    let origin = origin_for("https://accounts.shop.example/login", "shop.example").unwrap();
+    assert_eq!(origin, "https://accounts.shop.example");
+    for (url, rp) in [("https://shop.example.evil.test/", "shop.example"), ("http://shop.example/", "shop.example"), ("https://a.github.io/", "github.io"), ("https://a.com/", "com"), ("https://notshop.example/", "shop.example")] {
+        assert!(origin_for(url, rp).is_err(), "{url} {rp}");
+    }
+    let dec = |v: &Value| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(v.as_str().unwrap()).unwrap();
+    let (key, made) = create("shop.example", "dQ".into(), "ana".into(), "Ana".into(), "Y2hhbGxlbmdl", &origin).unwrap();
+    let public = VerifyingKey::from_public_key_der(&dec(&made["publicKey"])).unwrap();
+    let auth = dec(&made["authenticatorData"]);
+    assert_eq!(auth.len(), 32 + 5 + 16 + 2 + 16 + 77);
+    assert!(dec(&made["attestationObject"]).ends_with(&auth));
+    let signed = sign(&key, "bmV4dA", &origin).unwrap();
+    let message = [dec(&signed["authenticatorData"]), Sha256::digest(dec(&signed["clientDataJSON"])).to_vec()].concat();
+    public.verify(&message, &Signature::from_der(&dec(&signed["signature"])).unwrap()).unwrap();
+}

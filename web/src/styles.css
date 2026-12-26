@@ -5316,6 +5316,8 @@ svg.dial-layer {
   --t-note: #f59e0b;
   --t-apiKey: #8b5cf6;
   --t-recovery: #14b8a6;
+  --t-card: #10b981;
+  --t-identity: #0ea5e9;
 }
 .trash-total {
   display: flex;
@@ -5357,6 +5359,14 @@ svg.dial-layer {
 .trash-bar [data-type='recovery'],
 .trash-kinds [data-type='recovery'] .trash-dot {
   background: var(--t-recovery);
+}
+.trash-bar [data-type='card'],
+.trash-kinds [data-type='card'] .trash-dot {
+  background: var(--t-card);
+}
+.trash-bar [data-type='identity'],
+.trash-kinds [data-type='identity'] .trash-dot {
+  background: var(--t-identity);
 }
 .trash-kinds {
   display: grid;
@@ -6032,4 +6042,122 @@ button.sync-note {
   height: 32px;
   border-radius: var(--r-md);
   font-size: 13px;
+}
+
+/* Item editor: six kinds share one row; more websites sit under the first. */
+.editor > .segmented-block button {
+  padding: 0 7px;
+}
+@media (max-width: 560px) {
+  .editor > .segmented-block {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.more-sites {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.more-site {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+
+/* Two-factor code: the digits, and a ring that empties over the last seconds. */
+.totp {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+.totp-code {
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.totp-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.totp-left[data-low] {
+  color: var(--danger-text);
+}
+.totp-left circle {
+  fill: none;
+  stroke-width: 2;
+}
+.totp-track {
+  stroke: var(--border);
+}
+.totp-ring {
+  stroke: currentColor;
+  stroke-linecap: round;
+  transform: rotate(-90deg);
+  transform-origin: center;
+  transition: stroke-dashoffset 0.25s linear;
+}
+
+/* Emergency kit: the key on screen, and the page that prints. */
+.kit-key-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 10px 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-subtle);
+}
+.kit-key {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 15px;
+  line-height: 1.7;
+  letter-spacing: 0.03em;
+}
+.kit-sheet {
+  display: none;
+}
+@media print {
+  body:has(> .kit-sheet) > :not(.kit-sheet) {
+    display: none !important;
+  }
+  .kit-sheet {
+    display: block;
+    color: #000;
+    font-size: 12pt;
+    line-height: 1.6;
+  }
+  .kit-sheet h1 {
+    margin-bottom: 12pt;
+    font-size: 22pt;
+  }
+  .kit-sheet h2 {
+    margin: 18pt 0 4pt;
+    font-size: 12pt;
+  }
+  .kit-sheet .kit-key {
+    padding: 12pt;
+    border: 1pt solid #000;
+    font-size: 16pt;
+  }
+  .kit-sheet ol {
+    padding-left: 18pt;
+    list-style: decimal;
+  }
+  .kit-sheet p {
+    overflow-wrap: anywhere;
+  }
+  html:has(.kit-sheet),
+  body:has(.kit-sheet) {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
 }

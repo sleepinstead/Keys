@@ -1,4 +1,6 @@
-import { CATEGORY_COLORS, ENTRY_TYPES, DEFAULT_SETTINGS } from '../shared/types.ts';
+import { CATEGORY_COLORS, ENTRY_TYPES, DEFAULT_SETTINGS, MAX_WEBSITES } from '../shared/types.ts';
+import { detailFields } from '../shared/details.ts';
+import { parseTotp } from '../shared/totp.ts';
 import {
   DEFAULT_GENERATOR_OPTIONS,
   MAX_LENGTH,
@@ -34,6 +36,8 @@ const LIMITS = {
   fieldValue: 10_000,
   fields: 50,
   icon: 200_000,
+  totp: 2048,
+  detail: 500,
 } as const;
 
 /** Item icons are small raster images, stored as data URLs inside the encrypted item. */
@@ -71,6 +75,30 @@ function customFields(value: unknown): CustomField[] {
   });
 }
 
+function websites(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new HttpError(400, 'Websites must be a list');
+  const list = value.map((u) => str(u, LIMITS.url, 'Website').trim()).filter(Boolean);
+  if (list.length > MAX_WEBSITES) throw new HttpError(400, `Too many websites (max ${MAX_WEBSITES})`);
+  return list;
+}
+
+function twoFactorKey(value: unknown): string {
+  const key = str(value, LIMITS.totp, 'Two-factor key').trim();
+  if (key && !parseTotp(key)) throw new HttpError(400, 'That two-factor key isn’t valid. Paste the setup key or the otpauth:// link the website shows', 'BAD_TOTP');
+  return key;
+}
+
+function details(type: string, value: unknown): Record<string, string> {
+  const o = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const f of detailFields(type)) {
+    const v = str(o[f.key], LIMITS.detail, f.label).trim();
+    if (v) out[f.key] = v;
+  }
+  return out;
+}
+
 export function sanitizeEntryInput(raw: unknown): EntryInput {
   if (!raw || typeof raw !== 'object') throw new HttpError(400, 'Invalid entry');
   const o = raw as Record<string, unknown>;
@@ -94,7 +122,16 @@ export function sanitizeEntryInput(raw: unknown): EntryInput {
     favorite: Boolean(o.favorite),
     icon: icon(o.icon),
     customFields: customFields(o.customFields),
+    totp: type === 'login' ? twoFactorKey(o.totp) : '',
+    urls: type === 'login' ? websites(o.urls) : [],
+    details: details(type, o.details),
   };
+}
+
+/** A file's own name: no folders, no control characters. */
+export function cleanFileName(raw: unknown): string {
+  const name = (typeof raw === 'string' ? raw : '').replace(/[\u0000-\u001f\u007f]/g, '').split(/[/\\]/).pop()!.trim().slice(0, 200);
+  return name && name !== '.' && name !== '..' ? name : 'file';
 }
 
 export function sanitizeCategoryName(raw: unknown): string {
@@ -162,6 +199,7 @@ export function sanitizeSettings(raw: unknown, current: Settings = DEFAULT_SETTI
     lockOnHiddenSeconds: has('lockOnHiddenSeconds')
       ? intIn(o.lockOnHiddenSeconds, 0, 3600, current.lockOnHiddenSeconds)
       : current.lockOnHiddenSeconds,
+    lockOnSleep: has('lockOnSleep') ? Boolean(o.lockOnSleep) : (current.lockOnSleep ?? true),
     generator: has('generator') ? generatorOptions(o.generator, current.generator) : current.generator,
     appearance: has('appearance') && ['system', 'light', 'dark'].includes(o.appearance as string)
       ? (o.appearance as Settings['appearance'])

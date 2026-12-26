@@ -120,6 +120,7 @@ struct StorageUnavailable: View {
     var storage: StorageInfo
     var onChanged: () -> Void
     @State private var mode: StorageMode?
+    @State private var backups = false
     @State private var busy = ""
     @State private var error: String?
     var body: some View {
@@ -127,8 +128,10 @@ struct StorageUnavailable: View {
         TroubleCard(icon: "DatabaseZap", title: "Can’t open your database", message: error ?? storage.error ?? "", detail: storage.path) {
             Btn("Try again", .primary, loading: busy == "retry", block: true, radius: 10 * z, height: 36 * z, padding: 14 * z, font: 14 * z) { run("retry") }
             Btn("Choose another file", .outline, block: true, radius: 10 * z, height: 36 * z, padding: 14 * z, font: 14 * z) { mode = .connect }
+            Btn("Restore a backup", .outline, block: true, radius: 10 * z, height: 36 * z, padding: 14 * z, font: 14 * z) { backups = true }
             TextBtn("Use the built-in database instead", size: 13 * z, disabled: !busy.isEmpty) { run("default") }.padding(.top, 8 * z)
         }
+        .layer(backups) { _ in BackupsDialog(credential: nil, close: { backups = false }) { backups = false; onChanged() } }
         .layer(mode != nil) { _ in
             Held(mode) { StorageDialog(mode: $0, storage: storage, credential: nil, onClose: { mode = nil }, onDone: { _ in onChanged() }) }
         }

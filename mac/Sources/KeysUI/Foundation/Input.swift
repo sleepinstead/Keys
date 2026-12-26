@@ -370,7 +370,7 @@ final class AnchorBox { weak var view: FocusAnchor?; var field: (() -> NSView?)?
         if look() { return }
         // A control that has just appeared may not be laid out yet: look again for 0.3 s, unless the focus moves.
         weak var was = c.current
-        Task { for _ in 0 ..< 6 { try? await Task.sleep(for: .milliseconds(50)); if c.current !== was || look() { return } } }
+        Task { for _ in 0 ..< 6 { try? await Task.sleep(for: .milliseconds(50)); if let now = c.current, now !== was { return }; if look() { return } } }
     }
 }
 
