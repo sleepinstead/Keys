@@ -32,6 +32,8 @@ struct LockScreen: View {
     @State private var recovering = false
     /// Set while the Touch ID sensor is listening.
     @State private var touching: TouchID.Wait?
+    /// Why Touch ID turned itself off, until Keys is unlocked another way.
+    @State private var touchNote: String?
     /// Touch ID was asked for before it's set up: the password that unlocks now turns it on.
     @State private var enrolling = false
     /// With Touch ID on, the password or PIN waits behind a link.
@@ -93,6 +95,7 @@ struct LockScreen: View {
         if kind == "none" { return "Unlock to open your vault." }
         if enrolling { return "Enter your \(secretName) to set it up." }
         if byTouch { return "Use Touch ID to unlock." }
+        if let touchNote { return "\(touchNote). Enter your \(secretName) to unlock." }
         if kind == "pin" { return "Enter your \(otpLength)-digit PIN to unlock." }
         return quick.map { !$0.available } == true ? "Enter your master password. PIN unlock comes back once you’ve used it." : "Enter your master password to unlock."
     }
@@ -295,7 +298,11 @@ struct LockScreen: View {
         touching = wait
         Task {
             var next: VaultStatus?
-            do { next = try await TouchID.unlock(id, wait) } catch { self.error = error.localizedDescription }
+            do { next = try await TouchID.unlock(id, wait) } catch {
+                guard touching === wait else { return }
+                if (error as? APIError)?.code == TouchID.stale { return touchFailed(error.localizedDescription) }
+                self.error = error.localizedDescription
+            }
             guard touching === wait else { return }
             if let next {
                 // Apple's own confirmation plays in the dial before the vault appears.
@@ -308,6 +315,14 @@ struct LockScreen: View {
             // The system calls it off while anything covers the mark, like the vault still fading out over a fresh lock screen.
             if tries > 1, error == nil { try? await Task.sleep(for: .milliseconds(400)); touch(tries: tries - 1) }
         }
+    }
+    /// Asking for a finger that can't open Keys would never end: switch it off, and ask for the password or PIN.
+    private func touchFailed(_ why: String) {
+        stopTouch()
+        app.turnTouchOff()
+        touchNote = why
+        AccessibilityNotification.Announcement(lede).post()
+        DispatchQueue.main.async { focusControl(kind == "pin" ? "pin" : "master") }
     }
     private func stopTouch() { touching?.cancel(); touching = nil }
 

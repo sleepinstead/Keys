@@ -13,6 +13,8 @@ enum TouchID {
     private static var file: URL {
         URL(fileURLWithPath: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()).appendingPathComponent("Library/Application Support/Keys/touchid.json")
     }
+    /// The record can't open the vault any more, so it has to be set up again. The core answers with it too.
+    static let stale = "TOUCH_ID_STALE"
     private static let info = Data("keys:touch-id:v1".utf8)
 
     private static var access: SecAccessControl? { SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, [.privateKeyUsage, .biometryCurrentSet], nil) }
@@ -58,9 +60,10 @@ enum TouchID {
     @MainActor final class Wait {
         static let size: CGFloat = 64
         fileprivate let context = LAContext()
+        private(set) var cancelled = false
         let mark: LAAuthenticationView
         init() { mark = LAAuthenticationView(context: context, controlSize: .regular) }
-        func cancel() { context.invalidate() }
+        func cancel() { cancelled = true; context.invalidate() }
     }
 
     /// The sensor only listens for the app in front.
@@ -77,7 +80,13 @@ enum TouchID {
         let context = wait.context
         // The system refuses while the mark isn't on screen yet, or is scaled by an animation around it.
         for _ in 0 ..< 60 where wait.mark.window == nil || abs(wait.mark.convert(wait.mark.bounds, to: nil).width - Wait.size) > 0.01 { try? await Task.sleep(for: .milliseconds(25)) }
-        do {
+        #if KEYS_AUDIT
+        // Without a checked finger the Secure Enclave refuses, as it does once this Mac's fingerprints change.
+        let checked = ProcessInfo.processInfo.environment["KEYS_AUDIT_TOUCH"] == "stale"
+        #else
+        let checked = false
+        #endif
+        if !checked { do {
             guard try await context.evaluateAccessControl(access, operation: .useKeyKeyExchange, localizedReason: "unlock Keys") else { return nil }
         } catch let e as LAError {
             switch e.code {
@@ -85,7 +94,7 @@ enum TouchID {
             case .authenticationFailed: throw APIError(message: "That fingerprint wasn’t recognised", status: 0)
             default: throw APIError(message: e.localizedDescription, status: 0)
             }
-        }
+        } }
         // The finger is already checked: from here the system must never ask again in a window of its own.
         context.interactionNotAllowed = true
         let opened = await Task.detached {
@@ -95,7 +104,10 @@ enum TouchID {
             }
         }.value
         // Fingerprints were added or removed on this Mac since it was set up.
-        guard case .success(var key) = opened else { throw APIError(message: "Touch ID didn’t open Keys. Unlock another way, then set it up again in Settings.", status: 0) }
+        guard case .success(var key) = opened else {
+            if wait.cancelled { return nil }
+            throw APIError(message: "This Mac’s fingerprints changed, so Touch\u{A0}ID is off", status: 0, code: stale)
+        }
         defer { key.resetBytes(in: 0 ..< key.count) }
         return try await Core.send("POST", "/device/unlock", ["id": id, "key": key.base64EncodedString()])
     }
