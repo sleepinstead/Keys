@@ -321,20 +321,13 @@ pub fn opt_string(value: Option<&Value>, max: usize) -> String {
 // ------------------------------------------------------------------- PINs (shared/generator.ts)
 
 fn is_obvious_pin(pin: &str) -> bool {
-    let d: Vec<i32> = pin.bytes().map(|b| (b - b'0') as i32).collect();
-    if d.len() >= 2 && d.iter().all(|x| *x == d[0]) {
-        return true;
+    let d = pin.as_bytes();
+    if d.len() < 2 {
+        return false;
     }
-    if d.len() >= 2 {
-        let step = d[1] - d[0];
-        if (step == 1 || step == -1) && d.windows(2).all(|w| w[1] - w[0] == step) {
-            return true;
-        }
-    }
-    if pin.len() % 2 == 0 && pin.len() >= 2 && pin == pin[..2].repeat(pin.len() / 2) {
-        return true;
-    }
-    false
+    // The same step between every digit: 1111, 1234, 9876.
+    let step = d[1] as i32 - d[0] as i32;
+    (step.abs() <= 1 && d.windows(2).all(|w| w[1] as i32 - w[0] as i32 == step)) || pin.len().is_multiple_of(2) && pin == pin[..2].repeat(pin.len() / 2)
 }
 
 const COMMON_PINS: [&str; 16] =
@@ -343,7 +336,7 @@ const COMMON_PINS: [&str; 16] =
 pub fn is_weak_pin(pin: &str) -> bool {
     let half = &pin[..pin.len() / 2];
     let year = pin.len() == 4 && (pin.starts_with("19") || pin.starts_with("20"));
-    is_obvious_pin(pin) || COMMON_PINS.contains(&pin) || year || (pin.len() % 2 == 0 && format!("{half}{half}") == pin)
+    is_obvious_pin(pin) || COMMON_PINS.contains(&pin) || year || (pin.len().is_multiple_of(2) && format!("{half}{half}") == pin)
 }
 
 pub fn validate_pin(pin: Option<&Value>, lengths: &[usize]) -> Result<String> {

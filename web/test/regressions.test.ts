@@ -148,7 +148,7 @@ test('erasing needs a session and the password, then leaves an empty database', 
 test('duplicate cleanup keeps unique notes, password history and different account details', async () => {
   const { buildAuditReport } = await import('../server/audit.ts');
   const { DEFAULT_SETTINGS } = await import('../shared/types.ts');
-  const base = { type: 'login', title: 'GitHub', username: 'me@x.com', password: 'Correct-Horse-1', url: 'https://github.com', notes: '', codes: '', customFields: [], categoryId: null, favorite: false, icon: '', passwordUpdatedAt: 0, history: [], breach: null, createdAt: 0 };
+  const base = { type: 'login', title: 'GitHub', username: 'me@x.com', password: 'Correct-Horse-1', url: 'https://github.com', notes: '', codes: '', customFields: [], totp: '', urls: [], details: {}, attachments: [], passkeys: [], categoryId: null, favorite: false, icon: '', passwordUpdatedAt: 0, history: [], breach: null, createdAt: 0 };
   const entries = [
     { ...base, id: 'old', updatedAt: 1 },
     { ...base, id: 'new', updatedAt: 6 },
@@ -163,6 +163,11 @@ test('duplicate cleanup keeps unique notes, password history and different accou
   assert.deepEqual(r.duplicateGroups[0]!.items.map((i) => [i.id, i.extra]), [
     ['new', false], ['different-url', true], ['different-user', true], ['history', true], ['notes', true], ['old', false],
   ]);
+  // The same goes for a two-factor key, another website, a passkey or a file.
+  for (const own of [{ totp: 'JBSWY3DPEHPK3PXP' }, { urls: ['https://gist.github.com'] }, { passkeys: [{ credentialId: 'a' }] }, { attachments: [{ id: 'f' }] }]) {
+    const pair = buildAuditReport([{ ...base, id: 'keep', updatedAt: 2 }, { ...base, id: 'copy', updatedAt: 1, ...own }] as any[], DEFAULT_SETTINGS);
+    assert.equal(pair.duplicateGroups[0]!.items[1]!.extra, true, Object.keys(own)[0]);
+  }
   assert.equal(r.totals.duplicates, 5);
   assert.equal(r.totals.reused, 7);
 });

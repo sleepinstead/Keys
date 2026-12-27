@@ -97,7 +97,7 @@ private struct Waiting: View {
     @State private var on = false
     @Environment(\.pal) private var pal
     var body: some View {
-        Spinner(size: 18).foregroundStyle(pal.text3.color).opacity(on ? 1 : 0).onAppear { withAnimation(Motion.reduced ? nil : Motion.ease(0.2)?.delay(0.25)) { on = true } }
+        Spinner(size: 18).foregroundStyle(pal.text3.color).opacity(on ? 1 : 0).onAppear { withAnimation(Motion.fade(0.2).delay(0.25)) { on = true } }
     }
 }
 
@@ -226,7 +226,7 @@ private struct DetailScroll: View {
                                 Icon("ChevronDown", 16).foregroundStyle(pal.text3.color).rotationEffect(.degrees(history ? 180 : 0)).animation(Motion.quick, value: history)
                             }
                             .padding(.leading, 16).padding(.trailing, 14).frame(height: 48)
-                            .background((s.hover ? pal.subtle : .clear).color)
+                            .background(s.fill(pal, pal.subtle).color)
                             .overlay { if s.focus { RoundedRectangle(cornerRadius: 15, style: .circular).strokeBorder(pal.text3.color, lineWidth: 2) } }
                         }
                         Reveal(history) {
@@ -308,7 +308,7 @@ private struct ClearHistory: View {
     var body: some View {
         Press(label: "Clear history", scale: 0.97, action: action) { s in
             HStack(spacing: 6) { Icon("Trash2", 14); Txt("Clear history", 13, 550, pal.dangerText) }
-                .foregroundStyle(pal.dangerText.color).padding(.horizontal, 12).frame(height: 32).box(s.hover ? pal.hover : .clear, radius: 8)
+                .foregroundStyle(pal.dangerText.color).padding(.horizontal, 12).frame(height: 32).box(s.fill(pal, pal.hover), radius: 8)
         }
     }
 }
@@ -506,7 +506,7 @@ private struct FilesGroup: View {
             if entry.attachments.count < maxFiles {
                 Press(label: "Attach a file", disabled: busy, radius: 0, action: add) { s in
                     HStack(spacing: 10) { if busy { Spinner(size: 15) } else { Icon("Paperclip", 15) }; Txt("Attach a file", 13.5, 500, s.hover ? pal.text : pal.text3) }.foregroundStyle((s.hover ? pal.text : pal.text3).color)
-                        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).background((s.hover ? pal.subtle : .clear).color).animation(Motion.quick, value: s.hover)
+                        .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).background(s.fill(pal, pal.subtle).color).animation(Motion.quick, value: s.hover)
                 }
             }
         }
@@ -559,7 +559,7 @@ private struct CodesRow: View {
                                 Txt(secretText(c, base: pal.text, pal), 13, 400, pal.text, ls: 0.01, mono: true).frame(maxWidth: .infinity, alignment: .leading)
                             }
                             .padding(.horizontal, 11).padding(.vertical, 7)
-                            .box(pal.subtle, border: s.hover ? pal.borderStrong : pal.border, radius: 8)
+                            .box(s.fill(pal, pal.subtle, pal.subtle), border: s.hover ? pal.borderStrong : pal.border, radius: 8)
                         }
                     }
                 }
@@ -666,11 +666,11 @@ private struct QuickAction: View {
         }) { s in
             HStack(spacing: 6) {
                 ZStack {
-                    if done { Icon("Check", 14).foregroundStyle(pal.good.color).transition(Motion.reduced ? .identity : .asymmetric(insertion: .scale(scale: 0.6).combined(with: .opacity).animation(Motion.ease(0.26)), removal: .identity)) } else { Icon(icon, 14).transition(.identity) }
+                    if done { Icon("Check", 14).foregroundStyle(pal.good.color).transition(Pop.icon) } else { Icon(icon, 14).transition(.identity) }
                 }
                 .frame(width: 14, height: 14)
                 ZStack(alignment: .leading) {
-                    if done { Txt("Copied", 13, 550, lines: 1).transition(Motion.reduced ? .identity : .asymmetric(insertion: .offset(y: 3).combined(with: .opacity).animation(Motion.ease(0.25)), removal: .identity)) } else { Txt(title, 13, 550, lines: 1).transition(.identity) }
+                    if done { Txt("Copied", 13, 550, lines: 1).transition(Pop.word) } else { Txt(title, 13, 550, lines: 1).transition(.identity) }
                 }
             }
             .foregroundStyle(pal.text.color)

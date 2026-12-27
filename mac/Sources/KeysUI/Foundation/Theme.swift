@@ -149,11 +149,13 @@ struct Themed<Content: View>: View {
 
 // ------------------------------------------------------------------ motion
 
-/// web/src/motion.ts. Reduced motion makes everything instant, as styles.css and MotionConfig do.
+/// web/src/motion.ts. With reduced motion nothing travels or grows: `ease` is instant, and what opens or closes uses `fade`.
 enum Motion {
     static var reduced: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion || forceReduced }
     static var forceReduced = false
     static func ease(_ seconds: Double) -> Animation? { reduced ? nil : .timingCurve(0.2, 0, 0, 1, duration: seconds) }
+    /// For opacity alone: the same with reduced motion.
+    static func fade(_ seconds: Double) -> Animation { .timingCurve(0.2, 0, 0, 1, duration: seconds) }
     static var quick: Animation? { ease(0.15) }
     static var smooth: Animation? { ease(0.22) }
     static var reveal: Animation? { ease(0.24) }

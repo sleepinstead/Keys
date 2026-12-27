@@ -1,6 +1,10 @@
 import SwiftUI
 
-struct PressState { var hover = false, down = false, focus = false }
+struct PressState {
+    var hover = false, down = false, focus = false
+    /// Rows, tabs, chips and links don't dip: they darken at the first touch.
+    func fill(_ p: Palette, _ over: RGBA, _ rest: RGBA = .clear) -> RGBA { down ? p.active : hover ? over : rest }
+}
 
 /// `:focus-within` for rows that show their buttons while one has the focus.
 @Observable final class FocusWithin { var count = 0 }
@@ -169,8 +173,11 @@ struct IconBtn: View {
             let red = (danger || icon.name == "Trash2") && s.hover
             let ink = red ? pal.danger : done && !s.hover ? pal.goodText : s.hover || s.focus || expanded == true ? pal.text : tint ?? (outline ? pal.text2 : pal.text3)
             let bg = red ? pal.danger.alpha(0.1) : expanded == true ? pal.active : s.hover ? pal.hover : outline ? pal.bg : .clear
-            Icon(icon.name, icon.size, stroke: icon.stroke, fill: fill)
-                .foregroundStyle((tint != nil && !red ? tint! : ink).color)
+            ZStack {
+                if done { Icon(icon.name, icon.size, stroke: icon.stroke).transition(Pop.icon) } else { Icon(icon.name, icon.size, stroke: icon.stroke, fill: fill).transition(.identity) }
+            }
+            .animation(Motion.quick, value: done)
+            .foregroundStyle((tint != nil && !red ? tint! : ink).color)
                 .frame(width: size, height: size)
                 .box(bg, border: outline ? pal.border : .clear, radius: radius)
                 .animation(Motion.quick, value: s.hover)
@@ -201,7 +208,7 @@ struct TextBtn: View {
             }
             .foregroundStyle(ink.color)
             .padding(.horizontal, padding ? 6 : 0).padding(.vertical, padding ? 4 : 0)
-            .box(s.hover ? pal.hover : .clear, radius: 6)
+            .box(s.fill(pal, pal.hover), radius: 6)
             .animation(Motion.quick, value: s.hover)
         }
         .fixedSize()
@@ -251,6 +258,15 @@ struct Kbd: View {
         .box(tooltip ? pal.tooltipText.alpha(0.16) : pal.text.alpha(0.07), radius: tooltip ? 5 : 6)
         .fixedSize()
         .accessibilityHidden(true)
+    }
+}
+
+/// Copied: the check pops in where the icon was, the word slides up beside it (`icon-pop`, `label-in`).
+enum Pop {
+    static var icon: AnyTransition { arrive(.scale(scale: 0.6), 0.26) }
+    static var word: AnyTransition { arrive(.offset(y: 3), 0.25) }
+    private static func arrive(_ from: AnyTransition, _ seconds: Double) -> AnyTransition {
+        Motion.reduced ? .identity : .asymmetric(insertion: from.combined(with: .opacity).animation(Motion.ease(seconds)), removal: .identity)
     }
 }
 
@@ -399,8 +415,8 @@ struct Switch: View {
     }
     var body: some View {
         let off = pal.text.srgb(0.09, pal.bg)
-        Press(label: label, key: key, disabled: disabled, radius: 14, action: { change(!on) }) { _ in
-            Circle().fill((on ? pal.bg : pal.text.srgb(0.19, off)).color).frame(width: 22, height: 22).padding(3)
+        Press(label: label, key: key, disabled: disabled, radius: 14, action: { change(!on) }) { s in
+            Circle().fill((on ? pal.bg : pal.text.srgb(0.19, off)).color).brightness(s.down ? -0.08 : 0).frame(width: 22, height: 22).padding(3)
                 .frame(width: 50, height: 28, alignment: .leading)
                 .offset(x: on ? 22 : 0)
                 .background(Capsule().fill((on ? pal.text : off).color))
@@ -440,7 +456,7 @@ struct Segmented<T: Hashable>: View {
                           focusControl("seg:\(label):\(next)", visible: true)
                           return true
                       }, action: { change(o.value) }) { s in
-                    let ink = on ? pal.text : s.hover ? pal.text2 : pal.text3
+                    let ink = on || s.down ? pal.text : s.hover ? pal.text2 : pal.text3
                     HStack(spacing: 6) { if let icons { Icon(icons[i], 14).foregroundStyle(ink.color) }; Txt(o.label, small ? 12.5 : 13, 550, ink, lines: 1).fixedSize() }
                         .padding(.horizontal, tight ? 7 : small ? 10 : 12)
                         .frame(maxWidth: block ? .infinity : nil).frame(height: small ? 28 : 32)
@@ -473,6 +489,8 @@ struct Reveal<Content: View>: View {
     @State private var mounted: Bool
     @State private var height: CGFloat = 0
     @State private var settled: Bool
+    /// Counts the turns, so the end of one that was interrupted doesn't end the next.
+    @State private var turn = 0
     init(_ open: Bool, @ViewBuilder content: () -> Content) { self.open = open; self.content = content(); _mounted = State(initialValue: open); _settled = State(initialValue: open) }
     var body: some View {
         VStack(spacing: 0) {
@@ -490,7 +508,9 @@ struct Reveal<Content: View>: View {
         .animation(Motion.reveal, value: open)
         .onChange(of: open) { _, now in
             if now { mounted = true } else { settled = false }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { if open == now { if now { settled = true } else { mounted = false; height = 0 } } }
+            turn += 1
+            let mine = turn
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.26) { if mine == turn { if now { settled = true } else { mounted = false; height = 0 } } }
         }
     }
 }
@@ -503,12 +523,11 @@ struct Swap<Content: View>: View {
     init(_ id: AnyHashable, alignment: Alignment = .center, @ViewBuilder content: () -> Content) { (self.id, self.alignment, self.content) = (id, alignment, content()) }
     var body: some View {
         ZStack(alignment: alignment) {
-            content.id(id).transition(Motion.reduced ? .identity : .asymmetric(insertion: .opacity.animation(Motion.quick?.delay(0.1)), removal: .opacity.animation(Motion.ease(0.1))))
+            content.id(id).transition(.asymmetric(insertion: .opacity.animation(Motion.fade(0.15).delay(0.1)), removal: .opacity.animation(Motion.fade(0.1))))
         }
-        .animation(Motion.quick, value: id)
+        .animation(Motion.fade(0.15), value: id)
     }
 }
-
 
 struct FormError: View {
     var text: String

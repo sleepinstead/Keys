@@ -107,7 +107,7 @@ struct RevealHead: View {
                 Spacer(minLength: 0)
                 Press(label: show ? "Hide" : "Show", radius: 6, selected: show, action: { show.toggle() }) { s in
                     HStack(spacing: 5) { Icon(show ? "EyeOff" : "Eye", 14); Txt(show ? "Hide" : "Show", 12.5, 500, s.hover ? pal.text : pal.text3) }
-                        .foregroundStyle((s.hover ? pal.text : pal.text3).color).padding(.horizontal, 6).padding(.vertical, 3).box(s.hover ? pal.hover : .clear, radius: 6)
+                        .foregroundStyle((s.hover ? pal.text : pal.text3).color).padding(.horizontal, 6).padding(.vertical, 3).box(s.fill(pal, pal.hover), radius: 6)
                 }
             }
         }
@@ -128,7 +128,7 @@ struct CredentialField: View {
         }
     }
 }
-func weakPin(_ pin: String, _ length: Int) -> Bool { pin.count == length && Core.call("pin_problem", ["pin": pin, "length": length]) is String }
+func weakPin(_ pin: String, _ length: Int) -> Bool { pin.count == length && Core.call("weak_pin", ["pin": pin]) as? Bool == true }
 
 /// A new PIN and its confirmation, with a reveal toggle and a weak-PIN check.
 struct NewPinFields: View {
@@ -467,7 +467,7 @@ private struct IconChip: View {
     var body: some View {
         Press(label: title, scale: 0.975, radius: 8, ring: false, selected: on, action: action) { s in
             Txt(title, 13, 500, on ? pal.bg : s.hover ? pal.text : pal.text3, lines: 1).frame(maxWidth: .infinity).frame(height: 38)
-                .box(on ? pal.text : s.hover ? pal.hover : pal.bg, border: on ? pal.text : s.hover ? pal.borderStrong : pal.border, radius: 8)
+                .box(on ? pal.text : s.fill(pal, pal.hover, pal.bg), border: on ? pal.text : s.hover ? pal.borderStrong : pal.border, radius: 8)
                 .overlay { if s.focus { RoundedRectangle(cornerRadius: 12, style: .circular).inset(by: -4).strokeBorder(pal.text3.color, lineWidth: 2) } }
                 .animation(Motion.ease(0.24), value: on).animation(Motion.ease(0.24), value: s.hover)
         }

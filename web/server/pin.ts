@@ -3,8 +3,8 @@ import type { KdfParams } from './crypto.ts';
 import { HttpError } from './validate.ts';
 import { isWeakPin } from '../shared/generator.ts';
 
-export const PIN_LENGTHS = [4, 6] as const;
-export const MAX_PIN_ATTEMPTS = 5;
+const PIN_LENGTHS = [4, 6] as const;
+const MAX_PIN_ATTEMPTS = 5;
 const WRAP_AAD = 'keys:pin-unlock:v1';
 
 export function validatePin(pin: unknown, lengths: readonly number[] = PIN_LENGTHS): string {

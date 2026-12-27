@@ -166,7 +166,7 @@ struct AuditPage: View {
                 Icon("ChevronRight", 16).foregroundStyle(pal.text4.color).rotationEffect(.degrees(on ? 90 : 0)).animation(Motion.quick, value: on).opacity(off ? 0 : 1)
             }
             .padding(.horizontal, 15).padding(.vertical, 13).frame(maxHeight: .infinity).frame(minHeight: 68)
-            .box(s.hover ? pal.hover : on ? pal.subtle : .clear, border: on ? pal.borderStrong : .clear, radius: 10)
+            .box(s.fill(pal, pal.hover, on ? pal.subtle : .clear), border: on ? pal.borderStrong : .clear, radius: 10)
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: s.hover)
         }
         .accessibilityValue("\(unchecked ? "–" : "\(count)"). \(text)")
@@ -258,7 +258,7 @@ private struct AuditRow: View {
             let badges = HStack(spacing: 5) { ForEach(issues, id: \.self) { i in Badge(text: label(i), tone: i == "breached" || i == "weak" && item.score <= 1 ? Badge.bad : i == "weak" ? Badge.warn : RGBA(0x737373)) } }
             Group { if narrow { VStack(alignment: .leading, spacing: 12) { main; if !issues.isEmpty { badges.padding(.leading, 48) } } } else { HStack(spacing: 12) { main; badges } } }
                 .padding(.horizontal, 14).padding(.vertical, 10)
-                .background((open ? pal.hover : s.hover ? pal.subtle : .clear).color)
+                .background(s.fill(pal, open ? pal.hover : pal.subtle, open ? pal.hover : .clear).color)
                 .overlay { if s.focus { Rectangle().strokeBorder(pal.text3.color, lineWidth: 2) } }
                 .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: s.hover)
         }
@@ -448,7 +448,7 @@ private struct DuplicatesDialog: View {
                 HStack(spacing: 8) { if i.extra { Badge(text: "Has unique details", tone: Badge.warn) }; Txt("\(going ? "Remove" : "Keep") · edited \(timeAgo(i.updatedAt))", 12.5, 400, pal.text4, lines: 1).fixedSize() }
             }
             .padding(.horizontal, 8).padding(.vertical, 6).frame(minHeight: 38)
-            .box(s.hover || menuAt != nil && target?.id == i.id ? pal.hover : .clear, radius: 8)
+            .box(s.fill(pal, pal.hover, menuAt != nil && target?.id == i.id ? pal.hover : .clear), radius: 8)
         }
         .onRightClick { if !busy { target = (g, i.id); menuAt = $0 } }
     }

@@ -15,7 +15,7 @@ export const KEEP = 7;
 const DAY_MS = 20 * 60 * 60 * 1000; // a bit under a day, so opening Keys each morning makes one each morning
 const NAME = /^Keys-(\d{1,16})-(\d{13})\.sqlite$/;
 
-export const backupsDir = () => path.join(configDir(), 'Backups');
+const backupsDir = () => path.join(configDir(), 'Backups');
 
 export function listBackups(vaultId?: string | null, dir = backupsDir()): AutoBackup[] {
   let names: string[];

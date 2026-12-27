@@ -92,7 +92,7 @@ struct EditorSession: Identifiable { var id: Int; var entry: Entry?; var type: E
                 if s.unlocked { self.expiresAt = s.expiresAt } else { NotificationCenter.default.post(name: Core.onLocked, object: nil) }
             }
         } })
-        let visible: (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.visibility() } }
+        let visible: @Sendable (Notification) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.visibility() } }
         for name in [NSWindow.didChangeOcclusionStateNotification, NSWindow.didMiniaturizeNotification, NSApplication.didHideNotification, NSApplication.didUnhideNotification] {
             observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main, using: visible))
         }
@@ -186,7 +186,7 @@ struct EditorSession: Identifiable { var id: Int; var entry: Entry?; var type: E
     }
     private func file(_ revision: String) -> Substring { revision[..<(revision.lastIndex(of: "#") ?? revision.endIndex)] }
     func merged() async {
-        if let s: SyncStatus = try? await Core.get("/sync") { sync = s }
+        if let s: SyncStatus = try? await Core.get("/sync") { sync = s; revision = s.revision } // our own change, not another device's
         await loadEntries(); await loadCategories()
         detailVersion += 1
         refreshAudit(); refreshTrash()

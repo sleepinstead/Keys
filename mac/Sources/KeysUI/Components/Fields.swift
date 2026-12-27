@@ -82,7 +82,8 @@ struct RawField: NSViewRepresentable {
         }
         func controlTextDidEndEditing(_ n: Notification) {  spec.onFocus(false) }
         func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
-            if s == #selector(NSResponder.insertNewline(_:)) { spec.onSubmit?(); return spec.onSubmit != nil }
+            // Taken even when nothing is submitted: the field would select its whole text.
+            if s == #selector(NSResponder.insertNewline(_:)) { spec.onSubmit?(); return true }
             if s == #selector(NSResponder.deleteBackward(_:)), field.stringValue.isEmpty, let k = spec.special { k.erase(); return true }
             // Escape belongs to the dialog; here it would clear a completion list.
             return s == #selector(NSResponder.cancelOperation(_:))
@@ -362,7 +363,7 @@ private struct RawArea: NSViewRepresentable {
 
 // ---------------------------------------------------------------- strength
 
-struct Strength: Decodable, Equatable { var score: Int; var crackTime: String; var warning: String?; var suggestions: [String]? }
+struct Strength: Decodable, Equatable { var score: Int; var crackTime: String }
 enum StrengthWords {
     static let words = ["Very weak", "Weak", "Fair", "Strong", "Very strong"]
     enum Tone { case bad, warn, good }
@@ -438,6 +439,7 @@ struct DigitField: View {
     @State private var focus = FocusState2()
     @State private var shake = 0
     @State private var secured = false
+    @State private var front = NSApp.isActive
     @State private var arrived = false
     @State private var blink = Date()
     @State private var box = AnchorBox()
@@ -493,7 +495,10 @@ struct DigitField: View {
         }
         // A wrong PIN is checked with the field disabled, which drops the focus: take it back.
         .onChange(of: disabled) { _, off in if !off, invalid || auto { DispatchQueue.main.async { FocusCenter.shared.focus(box.view) } } }
-        .onChange(of: focus.on && masked) { _, on in
+        // Only while Keys is in front: left on, it would stop other apps' shortcuts and text expanders.
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in front = true }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in front = false }
+        .onChange(of: focus.on && masked && front) { _, on in
             if on != secured { secured = on; if on { EnableSecureEventInput() } else { DisableSecureEventInput() } }
         }
         .onDisappear { if secured { secured = false; DisableSecureEventInput() } }

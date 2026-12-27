@@ -143,11 +143,6 @@ pub fn encrypt(key: &[u8], plaintext: &[u8], aad: &str) -> Result<Vec<u8>, KeyWi
     Ok(out)
 }
 
-pub enum DecryptFail {
-    Wiped,
-    Bad,
-}
-
 pub fn decrypt(key: &[u8], blob: &[u8], aad: &str) -> Result<Zeroizing<Vec<u8>>, DecryptionError> {
     assert_live(key)?;
     if blob.len() < 1 + NONCE_BYTES + TAG_BYTES || blob[0] != FORMAT_VERSION {

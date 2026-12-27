@@ -94,8 +94,13 @@ function AppContent() {
     window.dispatchEvent(new Event(LOCK_EVENT));
   }, []);
 
-  const updateUnlockStatus = useCallback(({ credential, autoUnlock, pin }: VaultStatus) => {
-    setStatus((current) => current?.unlocked ? { ...current, credential, autoUnlock, pin } : current);
+  const updateUnlockStatus = useCallback((next: VaultStatus) => {
+    const { credential, autoUnlock, pin } = next;
+    setStatus((current) => {
+      if (current?.unlocked) return { ...current, credential, autoUnlock, pin };
+      // Keys locked while the password or PIN was changing: the lock screen has to ask for the new one.
+      return next.unlocked ? current : next;
+    });
   }, []);
 
   if (error) throw error;
@@ -114,8 +119,8 @@ function AppContent() {
   } else if (!status.unlocked) {
     screen = (
       <motion.div
-        // A different database file (or a fresh one) gets a fresh lock screen.
-        key={`lock-${generation}-${status.storage.path}-${status.initialized}`}
+        // A different database file (or a fresh one, or a new way to unlock) gets a fresh lock screen.
+        key={`lock-${generation}-${status.storage.path}-${status.initialized}-${JSON.stringify(status.credential)}`}
         className="screen"
         // Fades in over the still-sharp app while its blurred copy deepens (styles.css).
         initial={{ opacity: 0 }}

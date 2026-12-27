@@ -50,6 +50,7 @@ struct LockScreen: View {
     @State private var busy = false
     @State private var failed = false
     @State private var declined = false
+    @State private var declining: Task<Void, Never>?
     @State private var verified = false
     @State private var error: String?
     @State private var capsLock = NSEvent.modifierFlags.contains(.capsLock)
@@ -78,7 +79,7 @@ struct LockScreen: View {
     private var wait: Int { lockoutUntil.map { max(0, Int((($0 - now) / 1000).rounded(.up))) } ?? 0 }
     private var matches: Bool { !confirm.isEmpty && confirm == password }
     private var pinComplete: Bool { digits.count == otpLength }
-    private var pinWeak: Bool { pinComplete && Core.call("pin_problem", ["pin": digits, "length": otpLength]) is String }
+    private var pinWeak: Bool { weakPin(digits, otpLength) }
     private var pinMatches: Bool { pinComplete && digitsAgain == digits }
     private var canCreate: Bool {
         switch kind {
@@ -184,9 +185,9 @@ struct LockScreen: View {
             submitButton(creating ? "Create vault without a password or PIN" : "Unlock", z, off: !canSubmit)
         } else if kind == "pin", !creating {
             DigitField("\(otpLength)-digit PIN", length: otpLength, value: Binding { digits } set: { digits = $0; failed = false; error = nil }, invalid: failed && digits.isEmpty, success: verified,
-                       disabled: locked || wait > 0, auto: true, zoom: z, key: "pin") { v in
+                       disabled: locked || wait > 0, auto: true, zoom: z, key: "pin", onComplete: { v in
                 attempt({ try await unlocking(pinVault != nil ? v : nil, "POST", pinVault != nil ? "/unlock" : "/unlock/pin", pinVault != nil ? ["password": v] : ["pin": v]) }) { digits = "" }
-            }
+            })
             .id("pin\(otpLength)")
         } else if kind == "pin" {
             VStack(spacing: 14) {
@@ -331,7 +332,8 @@ struct LockScreen: View {
         failed = true
         declined = true
         error = e.localizedDescription
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { declined = false }
+        declining?.cancel()
+        declining = Task { try? await Task.sleep(for: .milliseconds(1200)); if !Task.isCancelled { declined = false } }
         // The PIN row shivers on its own; shaking the card too makes the two fight.
         if kind != "pin", !Motion.reduced { withAnimation(.linear(duration: 0.32)) { shake += 1 } }
         if let s: VaultStatus = try? await Core.get("/status") {
@@ -431,7 +433,7 @@ struct LockScreen: View {
                     HStack(spacing: 0) {
                         Txt(Text(verbatim: "Saved as ") + Text(verbatim: status.storage.fileName).font(Font(Type.ns(12.5, mono: true) as CTFont)).foregroundColor(pal.text2.color) + Text(verbatim: ". "), 13.5, 400, pal.text3, lh: 1.5, lines: 1)
                         Press(label: "Use a different file", radius: 4, action: { storageMode = .connect }) { s in
-                            Txt(Text(verbatim: "Use a different file").underline(true, color: (s.hover ? pal.text : pal.borderStrong).color), 13.5, 500, lh: 1.5, lines: 1)
+                            Txt(Text(verbatim: "Use a different file").underline(true, color: (s.hover || s.down ? pal.text : pal.borderStrong).color), 13.5, 500, lh: 1.5, lines: 1)
                         }
                     }
                 }
@@ -474,7 +476,7 @@ struct LockScreen: View {
                             Circle().strokeBorder((on ? pal.text : pal.borderStrong).color, lineWidth: on ? 5 : 1.5).frame(width: 18, height: 18)
                         }
                         .padding(.horizontal, 17).padding(.vertical, 15)
-                        .box(on || s.hover ? pal.subtle : pal.bg, border: on ? pal.text : pal.border, radius: 16)
+                        .box(s.fill(pal, pal.subtle, on ? pal.subtle : pal.bg), border: on ? pal.text : pal.border, radius: 16)
                         .animation(Motion.reduced ? nil : .easeInOut(duration: 0.15), value: on)
                     }
                 }

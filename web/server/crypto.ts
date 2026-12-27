@@ -11,7 +11,7 @@ export interface KdfParams {
 }
 
 /** 128 MiB, 3 passes, 4 lanes: well above OWASP's Argon2id minimums. */
-export const DEFAULT_KDF = { memory: 131072, passes: 3, parallelism: 4 } as const;
+const DEFAULT_KDF = { memory: 131072, passes: 3, parallelism: 4 } as const;
 
 export const KEY_BYTES = 32;
 const NONCE_BYTES = 12;
@@ -23,7 +23,7 @@ const FORMAT_VERSION = 1;
  * so each offline guess costs as much as possible. It can't make 10^4 or 10^6 guesses
  * safe; it only slows them down.
  */
-export const PIN_KDF = { memory: 524288, passes: 6, parallelism: 4 } as const;
+const PIN_KDF = { memory: 524288, passes: 6, parallelism: 4 } as const;
 
 export function newKdfParams(kind: 'password' | 'pin' = 'password'): KdfParams {
   const cost = kind === 'pin' ? PIN_KDF : DEFAULT_KDF;

@@ -567,6 +567,11 @@ svg {
   box-shadow: var(--shadow-lg);
   animation: toast-in 0.2s var(--ease);
 }
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
 @keyframes toast-in {
   from {
     opacity: 0;
@@ -578,7 +583,7 @@ svg {
     animation-duration: 2s;
   }
   .toast {
-    animation: none;
+    animation-name: fade-in;
   }
 }
 
@@ -675,7 +680,7 @@ svg {
     animation: none;
   }
   .otp-cell {
-    transition: none;
+    transform: none !important;
   }
 }
 

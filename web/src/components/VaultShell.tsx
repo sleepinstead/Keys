@@ -304,7 +304,6 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
     }
   }, [settings.categoriesEnabled, view]);
 
-
   const updateSettings = useCallback(
     async (patch: SettingsPatch) => {
       const showTheme = (appearance: Appearance) => {
@@ -560,6 +559,19 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
 
   const defaultType: EntryType = filter.kind === 'type' ? filter.type : 'login';
   const showingDetail = view.kind === 'items' && selectedId !== null;
+  // On a narrow screen the item slides away on Back: it stays what it was until it's out of sight (styles.css, 0.3s).
+  const lastShown = useRef<string | null>(null);
+  const [, forgetLast] = useState(0);
+  if (selectedId) lastShown.current = selectedId;
+  useEffect(() => {
+    if (selectedId || !narrow) return;
+    const t = window.setTimeout(() => {
+      lastShown.current = null;
+      forgetLast((n) => n + 1);
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [selectedId, narrow]);
+  const shownId = selectedId ?? (narrow ? lastShown.current : null);
 
   return (
     <SettingsProvider value={{ settings, updateSettings }}>
@@ -634,9 +646,9 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
                   defaultType={defaultType}
                 />
                 <div className="detail-host">
-                  {selectedId ? (
+                  {shownId ? (
                     <EntryDetail
-                      entryId={selectedId}
+                      entryId={shownId}
                       version={detailVersion}
                       categories={categories}
                       onEdit={(entry) => openEditor(entry)}
@@ -711,7 +723,11 @@ export function VaultShell({ status, onStatusChanged, onLock }: { status: VaultS
             onStatusChanged={onStatusChanged}
             sync={sync}
             onMerged={async () => {
-              setSync(await api.sync().catch(() => sync));
+              const next = await api.sync().catch(() => null);
+              if (next) {
+                setSync(next);
+                revision.current = next.revision; // our own change, not another device's
+              }
               await Promise.all([loadEntries(), loadCategories()]);
               setDetailVersion((v) => v + 1);
               refreshAudit();

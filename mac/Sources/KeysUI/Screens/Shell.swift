@@ -6,6 +6,8 @@ struct VaultShell: View {
     @Environment(\.pal) private var pal
     @Environment(\.narrow) private var narrow
     @Environment(\.windowSize) private var win
+    /// In a narrow window the item slides away on Back, and stays what it was until it's out of sight.
+    @State private var leaving: String?
 
     var body: some View {
         let small = win.width <= 1180
@@ -45,6 +47,9 @@ struct VaultShell: View {
         .layer(vault.editor != nil) { _ in Held(vault.editor) { EditorDialog(session: $0).id($0.id) }.environment(vault).environment(vault.app) }
         .layer(vault.paletteOpen) { _ in CommandPalette().environment(vault).environment(vault.app) }
         .layer(vault.settingsOpen) { _ in SettingsDrawer().environment(vault).environment(vault.app) }
+        .onChange(of: vault.selected) { _, now in
+            if let now { leaving = now } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { if vault.selected == nil { leaving = nil } } }
+        }
         .onChange(of: vault.navOpen) { _, open in focusControl(open ? "nav:all" : "menu") }
         // After unlocking, typing goes straight to the filter.
         .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { focusControl("filter") } }
@@ -86,7 +91,7 @@ struct VaultShell: View {
 
     @ViewBuilder private var detail: some View {
         ZStack {
-            if let id = vault.selected {
+            if let id = vault.selected ?? (narrow ? leaving : nil) {
                 EntryDetail(id: id)
             } else {
                 EmptyState(title: vault.entries?.isEmpty == false ? "Select an item" : "Nothing to show yet") {
@@ -167,7 +172,7 @@ private struct NavItem: View {
                 }
             }
             .padding(.horizontal, 9).frame(height: 32)
-            .box(active ? pal.bg : lit ? pal.hover : .clear, border: active ? pal.border : .clear, radius: 8)
+            .box(s.down ? pal.active : active ? pal.bg : lit ? pal.hover : .clear, border: active ? pal.border : .clear, radius: 8)
             .overlay { if s.focus { RoundedRectangle(cornerRadius: 8, style: .circular).strokeBorder(pal.text3.color, lineWidth: 1.5) } }
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: lit)
         }
@@ -205,7 +210,7 @@ struct Sidebar: View {
                 }
                 .foregroundStyle((s.hover ? pal.text3 : pal.text4).color)
                 .padding(.leading, 11).padding(.trailing, 8).frame(height: 34)
-                .box(pal.bg, border: s.hover ? pal.borderStrong : pal.border, radius: 10)
+                .box(s.fill(pal, pal.bg, pal.bg), border: s.hover ? pal.borderStrong : pal.border, radius: 10)
             }
             ScrollView(.vertical) {
                 VStack(alignment: .leading, spacing: 0) {
@@ -300,14 +305,14 @@ struct Sidebar: View {
     private var foot: some View {
         VStack(spacing: 8) {
             if let sync = vault.sync, !sync.conflicts.isEmpty {
-                Press(label: "Merge conflicts", radius: 10, action: { vault.openSettings("sharing") }) { _ in
+                Press(label: "Merge conflicts", radius: 10, action: { vault.openSettings("sharing") }) { s in
                     HStack(spacing: 7) {
                         Icon("TriangleAlert", 14, color: RGBA(0xd97706))
                         Txt(sync.conflicts.count == 1 ? "A conflicting copy to merge" : "\(sync.conflicts.count) conflicting copies to merge", 12.5, lines: 1)
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 11).padding(.vertical, 8)
-                    .box(RGBA(0xf59e0b).alpha(0.1), border: RGBA(0xf59e0b).srgb(0.35, pal.border), radius: 10)
+                    .box(RGBA(0xf59e0b).alpha(s.down ? 0.2 : 0.1), border: RGBA(0xf59e0b).srgb(0.35, pal.border), radius: 10)
                 }
                 .padding(.bottom, 8)
             }

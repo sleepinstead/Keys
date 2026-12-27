@@ -32,7 +32,7 @@ struct LayerHost: ViewModifier {
                             .id(layer.id)
                     }
                 }
-                .animation(Motion.smooth, value: layers.map(\.id))
+                .animation(Motion.fade(0.22), value: layers.map(\.id))
             }
         }
     }
@@ -103,13 +103,13 @@ struct PopMotion: ViewModifier {
     @Environment(\.shown) private var shown
     func body(content: Content) -> some View {
         content
-            .visualEffect { [shown, anchor] view, geo in
+            .visualEffect { [shown, anchor, still = Motion.reduced] view, geo in
                 let f = geo.frame(in: .global)
                 let x = f.width > 0 ? (anchor.midX - f.minX) / f.width : 0.5
-                return view.scaleEffect(shown ? 1 : 0.98, anchor: UnitPoint(x: min(1, max(0, x)), y: f.minY >= anchor.midY ? 0 : 1))
+                return view.scaleEffect(shown || still ? 1 : 0.98, anchor: UnitPoint(x: min(1, max(0, x)), y: f.minY >= anchor.midY ? 0 : 1))
             }
             .opacity(shown ? 1 : 0)
-            .animation(Motion.quick, value: shown)
+            .animation(Motion.fade(0.15), value: shown)
     }
 }
 
@@ -186,7 +186,7 @@ struct TipLayer: View {
                 .id(tip.side == .top ? center.rect.origin.x : center.rect.origin.y)
             }
         }
-        .animation(Motion.quick, value: center.tip)
+        .animation(Motion.fade(0.15), value: center.tip)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
     }

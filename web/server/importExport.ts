@@ -376,6 +376,11 @@ function filesOf(raw: unknown): { name: string; data: Buffer }[] {
   });
 }
 
+/** What to call an item that couldn't be imported, so it can be found in the other app. */
+function rejectedName(raw: { title?: unknown } | null): string {
+  return (typeof raw?.title === 'string' && raw.title.trim().slice(0, 60)) || 'An unnamed item';
+}
+
 /** `getKey` is called after parsing (which may await key derivation) so a session that locked meanwhile is caught. */
 export async function importVault(
   vault: Vault,
@@ -398,6 +403,7 @@ export async function importVault(
 
   let imported = 0;
   let skipped = 0;
+  const rejected: string[] = [];
   let categoriesCreated = 0;
 
   vault.store.transaction(() => {
@@ -428,7 +434,7 @@ export async function importVault(
         placeTotp(raw);
         input = sanitizeEntryInput({ ...raw, icon: iconOf(raw, data.icons), categoryId: null });
       } catch {
-        skipped++;
+        rejected.push(rejectedName(raw));
         continue;
       }
       const id = native && typeof raw.id === 'string' && /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(raw.id) && !purged.has(raw.id) ? raw.id : undefined;
@@ -465,5 +471,5 @@ export async function importVault(
     }
   });
 
-  return { imported, skipped, categoriesCreated, source, ...(unsupported ? { unsupported } : {}) };
+  return { imported, skipped, categoriesCreated, source, ...(unsupported ? { unsupported } : {}), ...(rejected.length ? { rejected } : {}) };
 }

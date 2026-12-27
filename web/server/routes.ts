@@ -138,6 +138,17 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     }
   };
 
+  /** Asks for the PIN or master password once more (nothing to ask for in a vault without one). Returns it. */
+  const confirmCredential = async (raw: unknown, why = ''): Promise<string> => {
+    const { type } = vault.credential();
+    if (type === 'none') return '';
+    const name = CREDENTIAL_LABELS[type];
+    const current = typeof raw === 'string' ? raw.slice(0, 1024) : '';
+    if (!current) throw new HttpError(400, `Enter your ${name}${why}`);
+    if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
+    return current;
+  };
+
   // ------------------------------------------------------------ session
 
   api.get('/status', (req, res) => {
@@ -154,15 +165,8 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
    */
   const requireCurrent = async (req: Request) => {
     if (!storage.available || !vault.isInitialized()) return;
-    const type = vault.credential().type;
-    if (type === 'none') {
-      keyFor(req);
-      return;
-    }
-    const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
-    const name = CREDENTIAL_LABELS[type];
-    if (!current) throw new HttpError(400, `Enter your ${name} to change the database`);
-    if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
+    if (vault.credential().type === 'none') keyFor(req);
+    else await confirmCredential(req.body?.current, ' to change the database');
   };
 
   const switched = (req: Request, res: Response) => {
@@ -319,12 +323,8 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   /** A new emergency kit. The key is in this answer only; any earlier kit stops working. */
   api.post('/recovery-kit', json, async (req, res) => {
     keyFor(req);
-    const type = vault.credential().type;
-    if (type === 'none') throw new HttpError(409, 'This vault opens without a password, so it needs no emergency kit');
-    const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
-    const name = CREDENTIAL_LABELS[type];
-    if (!current) throw new HttpError(400, `Enter your ${name}`);
-    if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
+    if (vault.credential().type === 'none') throw new HttpError(409, 'This vault opens without a password, so it needs no emergency kit');
+    await confirmCredential(req.body?.current);
     keyFor(req);
     const recoveryKey = await vault.createRecoveryKey(() => keyFor(req, false));
     res.json({ recoveryKey, path: storage.info().path, createdAt: Date.now() });
@@ -348,12 +348,8 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
   /** Turning it on asks for the PIN or password once, so an unattended open session can't do it. */
   api.post('/auto-unlock', json, async (req, res) => {
     keyFor(req);
-    const type = vault.credential().type;
-    if (type === 'none') throw new HttpError(409, 'This vault already opens without a password or PIN');
-    const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
-    const name = CREDENTIAL_LABELS[type];
-    if (!current) throw new HttpError(400, `Enter your ${name}`);
-    if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
+    if (vault.credential().type === 'none') throw new HttpError(409, 'This vault already opens without a password or PIN');
+    await confirmCredential(req.body?.current);
     const id = autoId();
     if (!id) throw new HttpError(409, 'The database isn’t available');
     auto.save(id, keyFor(req, false));
@@ -376,8 +372,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     }
     if (type === 'none') throw new HttpError(409, 'Set a master password before enabling quick unlock');
     const pin = validatePin(req.body?.pin);
-    const master = requireString(req.body?.masterPassword, 'Master password', 1024);
-    if (!(await vault.verifyPassword(master))) throw new HttpError(401, 'Incorrect master password', 'BAD_PASSWORD');
+    await confirmCredential(req.body?.masterPassword);
     const key = keyFor(req);
     vault.savePin(key, pin);
     await quick.arm(keyFor(req, false), pin);
@@ -530,13 +525,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     keyFor(req);
     const all = req.body?.all === true;
     const ids = all ? null : itemIds(req.body?.ids);
-    const type = vault.credential().type;
-    if (type !== 'none') {
-      const name = CREDENTIAL_LABELS[type];
-      const current = typeof req.body?.current === 'string' ? req.body.current.slice(0, 1024) : '';
-      if (!current) throw new HttpError(400, `Enter your ${name} to delete permanently`);
-      if (!(await vault.verifyPassword(current))) throw new HttpError(401, `Incorrect ${name}`, 'BAD_PASSWORD');
-    }
+    await confirmCredential(req.body?.current, ' to delete permanently');
     const key = keyFor(req, false); // the session may have locked during the check
     const targets = ids ?? vault.listTrash(key).map((e) => e.id);
     if (targets.length) vault.purgeEntries(targets);
@@ -750,8 +739,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     const format = req.body?.format as ExportFormat;
     if (!['encrypted', 'json', 'csv'].includes(format)) throw new HttpError(400, 'Unknown export format');
     const type = vault.credential().type;
-    const master = type === 'none' ? '' : requireString(req.body?.masterPassword, 'Master password', 1024);
-    if (type !== 'none' && !(await vault.verifyPassword(master))) throw new HttpError(401, 'Incorrect master password', 'BAD_PASSWORD');
+    const master = await confirmCredential(req.body?.masterPassword, ' to export');
     const given = typeof req.body?.exportPassword === 'string' ? req.body.exportPassword.slice(0, 1024) : '';
     if (format === 'encrypted' && !given && type !== 'password') {
       throw new HttpError(400, 'Choose a file password for the backup (at least 10 characters).', 'NEEDS_EXPORT_PASSWORD');
@@ -769,7 +757,7 @@ export function createApi({ vault, storage, sessions, quick, auto, presence, fet
     if (!types.length) throw new HttpError(400, 'Choose at least one kind of item to export');
     const file = await exportVault(vault, keyFor(req), format, exportPassword, types);
     if (file.content.length > MAX_BACKUP_CHARS) {
-      throw new HttpError(413, 'This vault is too large to back up in one file. Turn off website icons in Settings, then export again.');
+      throw new HttpError(413, 'This vault is too large to export in one file. Export fewer kinds of item, or remove large attached files first.');
     }
     res.json(file);
   });

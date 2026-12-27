@@ -30,8 +30,8 @@ struct KeyEvent {
     func install() {
         guard !installed else { return }
         installed = true
-        NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in MainActor.assumeIsolated { self.key(e) ? nil : e } }
-        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in MainActor.assumeIsolated { self.press(e); return e.window === FocusCenter.shared.window && Chrome.shared.drag(e) ? nil : e } }
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in MainActor.assumeIsolated { self.key(e) } ? nil : e }
+        NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { e in MainActor.assumeIsolated { self.press(e); return e.window === FocusCenter.shared.window && Chrome.shared.drag(e) } ? nil : e }
     }
 
     func key(_ e: NSEvent) -> Bool {
@@ -369,8 +369,7 @@ final class AnchorBox { weak var view: FocusAnchor?; var field: (() -> NSView?)?
     DispatchQueue.main.async {
         if look() { return }
         // A control that has just appeared may not be laid out yet: look again for 0.3 s, unless the focus moves.
-        weak var was = c.current
-        Task { for _ in 0 ..< 6 { try? await Task.sleep(for: .milliseconds(50)); if let now = c.current, now !== was { return }; if look() { return } } }
+        Task { [weak was = c.current] in for _ in 0 ..< 6 { try? await Task.sleep(for: .milliseconds(50)); if let now = c.current, now !== was { return }; if look() { return } } }
     }
 }
 

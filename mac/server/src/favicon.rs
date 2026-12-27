@@ -151,9 +151,10 @@ async fn read_limited(res: reqwest::Response, max: usize) -> Result<Vec<u8>> {
 /// Icon links in the page, best first.
 pub fn icon_candidates(html: &str, base: &Url) -> Vec<Url> {
     static LINK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)<link\b[^>]*>").unwrap());
+    static ICON: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bicon\b").unwrap());
+    static ATTRS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\b(rel|href|sizes)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#).unwrap());
     let attr = |tag: &str, name: &str| -> Option<String> {
-        let re = Regex::new(&format!(r#"(?i)\b{name}\s*=\s*("([^"]*)"|'([^']*)'|([^\s>]+))"#)).ok()?;
-        let c = re.captures(tag)?;
+        let c = ATTRS.captures_iter(tag).find(|c| c[1].eq_ignore_ascii_case(name))?;
         c.get(2).or(c.get(3)).or(c.get(4)).map(|m| m.as_str().to_string())
     };
     let mut found: Vec<(Url, i64)> = vec![];
@@ -161,7 +162,7 @@ pub fn icon_candidates(html: &str, base: &Url) -> Vec<Url> {
         let tag = m.as_str();
         let rel = attr(tag, "rel").unwrap_or_default().to_lowercase();
         let Some(href) = attr(tag, "href") else { continue };
-        let is_icon = Regex::new(r"\bicon\b").unwrap().is_match(&rel) || rel.contains("apple-touch-icon");
+        let is_icon = ICON.is_match(&rel) || rel.contains("apple-touch-icon");
         if href.is_empty() || !is_icon || rel.contains("mask-icon") {
             continue;
         }
@@ -179,7 +180,7 @@ pub fn icon_candidates(html: &str, base: &Url) -> Vec<Url> {
         let rank = if rel.contains("apple-touch-icon") { 180 } else { 0 } + size.min(256) + if url.path().ends_with(".svg") { 120 } else { 0 };
         found.push((url, rank));
     }
-    found.sort_by(|a, b| b.1.cmp(&a.1));
+    found.sort_by_key(|f| std::cmp::Reverse(f.1));
     found.into_iter().map(|f| f.0).collect()
 }
 

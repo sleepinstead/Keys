@@ -142,6 +142,7 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const [declined, setDeclined] = useState(false);
+  const declinedTimer = useRef<number | undefined>(undefined);
   const [verified, setVerified] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [capsLock, setCapsLock] = useState(false);
@@ -180,7 +181,8 @@ export function LockScreen({ status, onUnlocked }: { status: VaultStatus; onUnlo
     setBusy(false);
     setFailed(true);
     setDeclined(true);
-    window.setTimeout(() => setDeclined(false), 1200);
+    window.clearTimeout(declinedTimer.current);
+    declinedTimer.current = window.setTimeout(() => setDeclined(false), 1200);
     setError(errorMessage(err));
     // The PIN row shivers on its own; shaking the card too makes the two fight.
     if (kind !== 'pin') void animateCard(card.current, { x: [0, -6, 6, -4, 4, 0] }, { duration: 0.32 });

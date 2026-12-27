@@ -121,7 +121,7 @@ struct EntryList: View {
                     .overlay(alignment: .trailing) {
                         if !vault.query.isEmpty {
                             Press(label: "Clear filter", radius: 8, action: { vault.query = "" }) { s in
-                                Icon("X", 14, stroke: 2.2).foregroundStyle((s.hover ? pal.text : pal.text4).color).frame(width: 24, height: 24).box(s.hover ? pal.muted : .clear, radius: 8)
+                                Icon("X", 14, stroke: 2.2).foregroundStyle((s.hover ? pal.text : pal.text4).color).frame(width: 24, height: 24).box(s.fill(pal, pal.muted), radius: 8)
                             }
                             .padding(.trailing, 2)
                             .transition(Motion.reduced ? .identity : .asymmetric(insertion: .scale(scale: 0.6).combined(with: .opacity).animation(Motion.ease(0.18)), removal: .identity))
@@ -412,7 +412,8 @@ struct EntryRow: View {
             }
             .padding(EdgeInsets(top: 8, leading: picture ? 9 : 13, bottom: 8, trailing: 9))
             .frame(minHeight: 52)
-            .box(selected ? pal.active : s.hover || menuOpen || picked == true ? pal.hover : .clear, border: selected ? pal.border : .clear, radius: 10)
+            .box(selected || s.down ? pal.active : s.hover || menuOpen || picked == true ? pal.hover : .clear, border: selected ? pal.border : .clear, radius: 10)
+            .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: s.hover)
             .overlay { if s.focus { RoundedRectangle(cornerRadius: 10, style: .circular).strokeBorder(pal.text3.color, lineWidth: 1.5) } }
         }
         .onRightClick(context)

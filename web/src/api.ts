@@ -174,7 +174,7 @@ export const api = {
 };
 
 /** True when a request failed only because the vault locked (the lock screen already says so). */
-export function isLockedError(err: unknown): boolean {
+function isLockedError(err: unknown): boolean {
   return err instanceof ApiError && err.code === 'LOCKED';
 }
 

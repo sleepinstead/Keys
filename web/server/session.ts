@@ -13,12 +13,14 @@ export class SessionManager {
   private lastActivity = 0;
   private lastTick = Date.now();
   private readonly idleMs: () => number;
+  private readonly lockOnSleep: () => boolean;
   private readonly timer: NodeJS.Timeout;
   private readonly listeners = new Set<() => void>();
   private readonly openListeners = new Set<() => void>();
 
-  constructor(idleMs: () => number) {
+  constructor(idleMs: () => number, lockOnSleep: () => boolean = () => true) {
     this.idleMs = idleMs;
+    this.lockOnSleep = lockOnSleep;
     this.timer = setInterval(() => this.tick(), 1000);
     this.timer.unref();
   }
@@ -87,12 +89,12 @@ export class SessionManager {
     this.listeners.add(fn);
   }
 
-  /** The clock jumping ahead means the computer slept: don't wake up unlocked. */
+  /** The clock jumping ahead means the computer slept: don't wake up unlocked, unless Settings says so. */
   tick(now = Date.now()): void {
     const slept = now - this.lastTick > SLEEP_MS;
     this.lastTick = now;
-    if (slept && this.key) this.lock();
-    else this.expireIfIdle();
+    this.expireIfIdle();
+    if (slept && this.key && this.lockOnSleep()) this.lock();
   }
 
   private expireIfIdle(): void {

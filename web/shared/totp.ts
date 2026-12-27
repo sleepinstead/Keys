@@ -2,7 +2,7 @@
  * Two-factor codes (RFC 6238). `raw` is what a site shows when 2FA is set up: an otpauth:// link,
  * a steam:// link, or the bare base32 key. Same rules as mac/server/src/totp.rs.
  */
-export interface TotpSpec {
+interface TotpSpec {
   secret: Uint8Array<ArrayBuffer>;
   algorithm: 'SHA-1' | 'SHA-256' | 'SHA-512';
   digits: number;

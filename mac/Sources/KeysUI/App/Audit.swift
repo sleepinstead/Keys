@@ -169,6 +169,13 @@ import SwiftUI
                 case "press": await move(p); send(.leftMouseDown, p); await sleep(120)
                 default: await click(p)
                 }
+            case "release": send(.leftMouseUp, mouse); await sleep(30)
+            case "menu":
+                // Every menu command with its shortcut, and whether it can be chosen now.
+                for m in NSApp.mainMenu!.items.compactMap(\.submenu) {
+                    m.update()
+                    print("\(m.title): \(m.items.filter { !$0.isSeparatorItem && !$0.isHidden }.map { "\($0.title)\($0.isEnabled ? "" : " (off)")" }.joined(separator: ", "))")
+                }
             case "drag":
                 // x y dx dy, in ten steps
                 let n = arg.split(separator: " ").compactMap { Double($0) }
@@ -191,7 +198,7 @@ import SwiftUI
                 // Puts every setting back: they live in this Mac's preferences.
                 let m = ThisMac.shared, was = (m.menuBar, m.shortcut)
                 m.setMenuBar(true)
-                print("menu bar: \(m.menuBar), quits on close: \((NSApp.delegate as? NSApplicationDelegate)?.applicationShouldTerminateAfterLastWindowClosed?(NSApp) ?? true), shortcuts: \(ThisMac.shortcuts.map { "\($0.label) \(m.setShortcut($0.value))" })")
+                print("menu bar: \(m.menuBar), quits on close: \(NSApp.delegate?.applicationShouldTerminateAfterLastWindowClosed?(NSApp) ?? true), shortcuts: \(ThisMac.shortcuts.map { "\($0.label) \(m.setShortcut($0.value))" })")
                 let menu = NSMenu(); m.menuNeedsUpdate(menu); print("menu: \(menu.items.map { $0.isSeparatorItem ? "-" : $0.title + ($0.isEnabled ? "" : " (off)") })")
                 await sleep(600); shot("menubar")
                 m.setMenuBar(was.0); m.setShortcut(was.1)

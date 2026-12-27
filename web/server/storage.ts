@@ -17,7 +17,7 @@ import type { StorageInfo } from '../shared/types.ts';
  * and doesn't depend on the project folder. Everything else lives in the database.
  */
 
-export const POINTER_FILE = path.join(configDir(), 'location.json');
+const POINTER_FILE = path.join(configDir(), 'location.json');
 
 /** Accepts ~/…, quoted paths and file:// URLs pasted from Finder. Always returns an absolute path. */
 export function normalizePath(raw: unknown): string {
@@ -270,11 +270,6 @@ export class Storage {
   }
 }
 
-/**
- * Native macOS file dialogs via AppleScript, so the user can pick a file in
- * Finder (iCloud Drive and Google Drive included) instead of typing a path.
- * Returns null if they cancel.
- */
 /** Windows: the standard file dialog through PowerShell, kept on top of the browser. Fixed script, no user input in it. */
 function browseWindows(mode: 'open' | 'save'): Promise<string | null> {
   const dialog = mode === 'open' ? "New-Object Windows.Forms.OpenFileDialog -Property @{Title='Choose your Keys database'}" : "New-Object Windows.Forms.SaveFileDialog -Property @{Title='Save the Keys database as'; FileName='Keys.sqlite'}";
@@ -294,6 +289,11 @@ function browseWindows(mode: 'open' | 'save'): Promise<string | null> {
   });
 }
 
+/**
+ * The system's own file dialog (AppleScript on a Mac), so the user can pick a file in
+ * Finder (iCloud Drive and Google Drive included) instead of typing a path.
+ * Returns null if they cancel.
+ */
 export function browse(mode: 'open' | 'save'): Promise<string | null> {
   if (process.platform === 'win32') return browseWindows(mode);
   if (process.platform !== 'darwin') return Promise.reject(new HttpError(501, 'Browsing isn’t available here. Paste the file’s location instead'));

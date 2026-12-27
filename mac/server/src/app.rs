@@ -24,7 +24,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -90,11 +90,12 @@ pub struct Core {
     mem_pairings: Map<String, Value>,
     icon_fetches: usize,
     breach_running: bool,
-    importing: bool,
 }
 
 pub struct App {
     pub core: Mutex<Core>,
+    /// Held while an import runs: one at a time.
+    importing: tokio::sync::Mutex<()>,
     origin: String,
     app_url: String,
     assets: Option<Assets>,
@@ -127,11 +128,16 @@ impl Core {
         self.vault_id = now;
     }
 
-    fn idle_ms(&mut self) -> i64 {
+    /// How long Keys may sit idle, and whether waking from sleep locks it.
+    fn lock_rules(&mut self) -> (i64, bool) {
         match self.storage.store().and_then(vault::get_settings) {
-            Ok(s) => s.auto_lock_minutes * 60_000,
-            Err(_) => 0,
+            Ok(s) => (s.auto_lock_minutes * 60_000, s.lock_on_sleep),
+            Err(_) => (0, true),
         }
+    }
+
+    fn idle_ms(&mut self) -> i64 {
+        self.lock_rules().0
     }
 
     fn lock(&mut self) {
@@ -325,7 +331,7 @@ impl App {
             sessions: Default::default(),
             quick: Default::default(),
             auto: AutoUnlock::new(memory),
-            presence: (opts.presence && !memory).then(Presence::new),
+            presence: (opts.presence && !memory).then(Presence::default),
             vault_id: None,
             unlocking: false,
             memory,
@@ -334,11 +340,10 @@ impl App {
             mem_pairings: Map::new(),
             icon_fetches: 0,
             breach_running: false,
-            importing: false,
         };
         core.vault_id = core.fingerprint();
         let origin = format!("http://127.0.0.1:{}", opts.port);
-        Arc::new(App { core: Mutex::new(core), app_url: origin.clone(), origin, assets: opts.assets, updates: opts.updates })
+        Arc::new(App { core: Mutex::new(core), importing: Default::default(), app_url: origin.clone(), origin, assets: opts.assets, updates: opts.updates })
     }
 
     /// Idle auto-lock and presence markers, as the Node server's timers do.
@@ -350,13 +355,13 @@ impl App {
             loop {
                 tick.tick().await;
                 let mut c = app.core.lock();
-                let idle = c.idle_ms();
+                let (idle, on_sleep) = c.lock_rules();
                 let was = c.sessions.is_open();
-                c.sessions.tick(now_ms(), idle);
+                c.sessions.tick(now_ms(), idle, on_sleep);
                 if was && !c.sessions.is_open() {
                     c.vault_id = c.fingerprint();
                 }
-                if seconds % 60 == 0 {
+                if seconds.is_multiple_of(60) {
                     let target = if c.storage.available() && !c.storage.is_default() { Some(c.storage.path().to_string()) } else { None };
                     if let Some(p) = c.presence.as_mut() {
                         p.beat(target.as_deref());
@@ -693,27 +698,20 @@ impl App {
         let token = r.token();
         let need = self.with(|c| {
             if !c.storage.available() || !vault::is_initialized(c.store()?)? {
-                return Ok(None);
+                return Ok(false);
             }
-            let cred = c.credential()?;
-            if cred == Credential::None {
+            if c.credential()? == Credential::None {
                 c.key_for(token.as_deref(), true)?;
-                return Ok(None);
+                return Ok(false);
             }
-            Ok(Some(cred.label()))
+            Ok(true)
         })?;
-        let Some(name) = need else { return Ok(()) };
-        let current = opt_string(body.get("current"), 1024);
-        if current.is_empty() {
-            return Err(HttpError::new(400, format!("Enter your {name} to change the database")));
-        }
-        if !self.verify_password(current).await? {
-            return Err(HttpError::coded(401, format!("Incorrect {name}"), "BAD_PASSWORD"));
+        if need {
+            self.confirm(body, "current", |name| format!("Enter your {name} to change the database")).await?;
         }
         Ok(())
     }
 
-    /// For actions that need the credential once more (purge, export, auto-unlock...).
     // ------------------------------------------------- the Mac app, in this process only (never over HTTP)
 
     /// Which vault a Touch ID key belongs to. It changes with the password, so an old key stops matching.
@@ -752,6 +750,7 @@ impl App {
         .unwrap_or(false)
     }
 
+    /// For actions that need the credential once more (purge, export, auto-unlock...).
     async fn confirm(&self, body: &Value, field: &str, missing: impl FnOnce(&str) -> String) -> Result<Credential> {
         let cred = self.with(|c| c.credential())?;
         if cred != Credential::None {
@@ -891,7 +890,7 @@ impl App {
                     if available {
                         backups::restore_into(c.store()?, name, &backups::dir())?;
                     } else {
-                        backups::restore_file(&c.storage.path().to_string(), name, &backups::dir())?;
+                        backups::restore_file(c.storage.path(), name, &backups::dir())?;
                         c.storage.retry()?;
                     }
                     c.lock();
@@ -1056,10 +1055,7 @@ impl App {
                     _ => {}
                 }
                 let pin = validate_pin(body.get("pin"), &[4, 6])?;
-                let master = require_string(body.get("masterPassword"), "Master password", 1024)?;
-                if !self.verify_password(master).await? {
-                    return Err(HttpError::coded(401, "Incorrect master password", "BAD_PASSWORD"));
-                }
+                self.confirm(&body, "masterPassword", |name| format!("Enter your {name}")).await?;
                 let key = self.with(|c| {
                     let key = c.key_for(tok, true)?;
                     vault::save_pin(c.store()?, &key, &pin)?;
@@ -1298,7 +1294,6 @@ impl App {
                 vault::patch_entry(s, &key, id, |d| d.passkeys.retain(|p| p.credential_id != *credential), None, true)?;
                 ok(vault::get_entry(s, &key, id)?.public())
             }),
-
 
             // ------------------------------------------------------- trash
             ["trash"] if get => self.with(|c| {
@@ -1616,18 +1611,13 @@ impl App {
 
     async fn export(&self, r: &Req, tok: Option<&str>) -> Result<Response> {
         let body = r.json(MB)?;
-        let cred = self.with(|c| {
-            c.key_for(tok, true)?;
-            c.credential()
-        })?;
+        self.with(|c| c.key_for(tok, true).map(|_| ()))?;
         let format = body.get("format").and_then(|f| f.as_str()).unwrap_or("").to_string();
         if !["encrypted", "json", "csv"].contains(&format.as_str()) {
             return Err(HttpError::new(400, "Unknown export format"));
         }
-        let master = if cred == Credential::None { String::new() } else { require_string(body.get("masterPassword"), "Master password", 1024)? };
-        if cred != Credential::None && !self.verify_password(master.clone()).await? {
-            return Err(HttpError::coded(401, "Incorrect master password", "BAD_PASSWORD"));
-        }
+        let cred = self.confirm(&body, "masterPassword", |name| format!("Enter your {name} to export")).await?;
+        let master = opt_string(body.get("masterPassword"), 1024);
         let given = opt_string(body.get("exportPassword"), 1024);
         if format == "encrypted" && given.is_empty() && cred != Credential::Password {
             return Err(HttpError::coded(400, "Choose a file password for the backup (at least 10 characters).", "NEEDS_EXPORT_PASSWORD"));
@@ -1659,7 +1649,7 @@ impl App {
             None => import_export::finish_export(plan, &format, None)?,
         };
         if file["content"].as_str().map(js_len).unwrap_or(0) > MAX_BACKUP_CHARS {
-            return Err(HttpError::new(413, "This vault is too large to back up in one file. Turn off website icons in Settings, then export again."));
+            return Err(HttpError::new(413, "This vault is too large to export in one file. Export fewer kinds of item, or remove large attached files first."));
         }
         ok(file)
     }
@@ -1674,38 +1664,23 @@ impl App {
             Some(Value::String(s)) if !s.is_empty() => Some(require_string(body.get("password"), "File password", 1024)?),
             _ => None,
         };
-        {
-            let mut c = self.core.lock();
-            if c.importing {
-                return Err(HttpError::new(429, "Another import is still running"));
-            }
-            c.importing = true;
-        }
-        let result = async {
-            if let Some(data) = binary {
-                let parsed = tokio::task::spawn_blocking(move || import_export::read_binary(&data, password.as_deref())).await.map_err(|_| HttpError::internal())??;
-                return self.with(|c| {
-                    let key = c.key_for(tok, false)?;
-                    c.back_up(true);
-                    import_export::import_parsed(c.store()?, &key, parsed)
-                });
-            }
-            let parsed = match import_export::inspect_import(&content, password.is_some())? {
+        let _one = self.importing.try_lock().map_err(|_| HttpError::new(429, "Another import is still running"))?;
+        let parsed = if let Some(data) = binary {
+            tokio::task::spawn_blocking(move || import_export::read_binary(&data, password.as_deref())).await.map_err(|_| HttpError::internal())??
+        } else {
+            match import_export::inspect_import(&content, password.is_some())? {
                 import_export::ImportFile::Ready(p) => p,
                 import_export::ImportFile::Encrypted { kdf, data } => {
-                    let key = derive(password.clone().unwrap_or_default(), kdf).await?;
+                    let key = derive(password.unwrap_or_default(), kdf).await?;
                     import_export::open_encrypted(&key, &data)?
                 }
-            };
-            self.with(|c| {
-                let key = c.key_for(tok, false)?;
-                c.back_up(true);
-                import_export::import_parsed(c.store()?, &key, parsed)
-            })
-        }
-        .await;
-        self.core.lock().importing = false;
-        ok(result?)
+            }
+        };
+        ok(self.with(|c| {
+            let key = c.key_for(tok, false)?;
+            c.back_up(true);
+            import_export::import_parsed(c.store()?, &key, parsed)
+        })?)
     }
 }
 
@@ -1737,8 +1712,8 @@ fn site_of(raw: &str, assume_scheme: bool) -> Option<url::Url> {
     if text.is_empty() {
         return None;
     }
-    let has_scheme = regex::Regex::new(r"(?i)^[a-z][a-z0-9+.-]*://").unwrap().is_match(text);
-    let full = if assume_scheme && !has_scheme { format!("https://{text}") } else { text.to_string() };
+    static SCHEME: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)^[a-z][a-z0-9+.-]*://").unwrap());
+    let full = if assume_scheme && !SCHEME.is_match(text) { format!("https://{text}") } else { text.to_string() };
     let url = url::Url::parse(&full).ok()?;
     (url.scheme() == "https" || url.scheme() == "http").then_some(url)
 }
@@ -1931,22 +1906,14 @@ impl App {
             ["wallet"] if get => self.with(|c| {
                 self.pairing_of(c, r, proof)?;
                 let key = ext_key(c, false)?;
-                let mut items: Vec<EntryData> = vec![];
-                let mut ids = HashMap::new();
-                for e in vault::list_entries(c.store()?, &key)?.into_iter().filter(|e| matches!(e.data.kind.as_str(), "card" | "identity")) {
-                    ids.insert(items.len(), e.id);
-                    items.push(e.data);
-                }
-                let mut out: Vec<(String, Value)> = items
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, d)| {
-                        let subtitle = crate::details::subtitle(&d.kind, &d.details);
-                        (d.title.clone(), json!({ "id": ids[&i], "type": d.kind, "title": d.title, "subtitle": subtitle, "icon": d.icon }))
-                    })
+                let mut items = vault::list_entries(c.store()?, &key)?;
+                items.retain(|e| matches!(e.data.kind.as_str(), "card" | "identity"));
+                items.sort_by(|a, b| crate::util::locale_cmp(&a.data.title, &b.data.title));
+                let items: Vec<Value> = items
+                    .iter()
+                    .map(|Entry { id, data: d, .. }| json!({ "id": id, "type": d.kind, "title": d.title, "subtitle": crate::details::subtitle(&d.kind, &d.details), "icon": d.icon }))
                     .collect();
-                out.sort_by(|a, b| crate::util::locale_cmp(&a.0, &b.0));
-                Ok(json!({ "items": out.into_iter().map(|o| o.1).collect::<Vec<_>>() }))
+                Ok(json!({ "items": items }))
             }),
             // One card or identity, after the person picked it. Never a card's PIN, and never over plain http.
             ["wallet", "fill"] if post => {

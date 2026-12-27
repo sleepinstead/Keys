@@ -17,7 +17,7 @@ interface Kit {
 }
 
 /** The sheet of paper: hidden on screen, the only thing that prints. */
-function KitSheet({ kit }: { kit: Kit }) {
+function KitSheet({ kit, pin }: { kit: Kit; pin: boolean }) {
   return createPortal(
     <div className="kit-sheet" aria-hidden="true">
       <h1>Keys emergency kit</h1>
@@ -28,7 +28,7 @@ function KitSheet({ kit }: { kit: Kit }) {
       <p>{kit.path}</p>
       <h2>To use it</h2>
       <ol>
-        <li>Open Keys and choose “Forgot your password?” on the lock screen.</li>
+        <li>Open Keys and choose “Forgot your {pin ? 'PIN' : 'password'}?” on the lock screen.</li>
         <li>Type the recovery key above.</li>
         <li>Choose a new master password, then make a new kit: this key works once.</li>
       </ol>
@@ -52,6 +52,7 @@ export function RecoveryKitRow({ credential, on, onChanged }: { credential: Cred
   const copy = useCopy();
 
   const close = () => {
+    if (busy) return; // the key is shown once, and the earlier one has already stopped working
     setOpen(false);
     setCurrent('');
     setKit(null);
@@ -119,7 +120,7 @@ export function RecoveryKitRow({ credential, on, onChanged }: { credential: Cred
                   <span className="kit-key">{kit.recoveryKey}</span>
                   <CopyButton label="Copy recovery key" onCopy={() => copy(kit.recoveryKey, 'recovery key')} />
                 </div>
-                <KitSheet kit={kit} />
+                <KitSheet kit={kit} pin={credential.type === 'pin'} />
               </>
             ) : (
               <CredentialField credential={credential} id="kit-current" label={`Your ${CREDENTIAL_NAMES[credential.type]}`} value={current} onChange={setCurrent} />

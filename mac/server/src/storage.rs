@@ -123,12 +123,8 @@ impl Storage {
         if !self.available() {
             return Err(HttpError::coded(503, self.error.clone().unwrap_or_else(|| "The database isn’t available".into()), NO_DB));
         }
-        self.drain_later();
         Ok(self.current.as_mut().unwrap())
     }
-
-    /// Reload notifications are collected after each request (see App::after).
-    fn drain_later(&mut self) {}
 
     pub fn after_request(&mut self) {
         self.drain();

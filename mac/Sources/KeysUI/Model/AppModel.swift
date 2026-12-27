@@ -32,7 +32,7 @@ struct Question { var title: String; var body: String?; var confirm: String; var
         guard let s = status else { return .blank }
         if !s.storage.available { return .storage(generation) }
         if autoOpening { return .blank }
-        if !s.unlocked { return .lock("\(generation)-\(s.storage.path)-\(s.initialized)") }
+        if !s.unlocked { return .lock("\(generation)-\(s.storage.path)-\(s.initialized)-\(s.credential.type)\(s.credential.length ?? 0)") }
         return .vault(generation)
     }
 
@@ -68,7 +68,9 @@ struct Question { var title: String; var body: String?; var confirm: String; var
     }
 
     func updateUnlock(_ s: VaultStatus) {
-        guard var now = status, now.unlocked else { return }
+        guard var now = status else { return }
+        // Keys locked while the password or PIN was changing: the lock screen has to ask for the new one.
+        if !now.unlocked { if !s.unlocked { status = s }; return }
         (now.credential, now.autoUnlock, now.pin, now.recoveryKit) = (s.credential, s.autoUnlock, s.pin, s.recoveryKit)
         status = now
     }
@@ -218,7 +220,7 @@ struct Question { var title: String; var body: String?; var confirm: String; var
     @discardableResult func copy(_ text: String, _ what: String, secret: Bool = true) async -> Bool {
         let seconds = vault?.settings.clipboardClearSeconds ?? 30
         guard Clipboard.copy(text, clearAfter: secret ? seconds : 0, secret: secret) else { toast("Couldn’t copy. Click inside Keys and try again.", error: true); return false }
-        toast(secret && seconds > 0 ? "Copied \(what). Auto-clear in \(Int(seconds))s if clipboard access is available." : "Copied \(what)")
+        toast(secret && seconds > 0 ? "Copied \(what). Clears in \(Int(seconds))s" : "Copied \(what)")
         return true
     }
 

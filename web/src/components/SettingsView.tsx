@@ -11,7 +11,7 @@ import { isWeakPin } from '../../shared/generator.ts';
 import { CREDENTIAL_NAMES, choiceFromCredential, CredentialPicker } from './credential.tsx';
 import type { CredentialChoice } from './credential.tsx';
 
-import { cloudFolders, downloadFile, fileBase64, formatSize, plural, timeAgo, TYPE_LABELS } from '../util.ts';
+import { cloudFolders, downloadFile, fileBase64, formatSize, plural, someOf, timeAgo, TYPE_LABELS } from '../util.ts';
 import { CredentialField } from './CredentialField.tsx';
 import { BackupsDialog } from './BackupsDialog.tsx';
 import { RecoveryKitRow } from './RecoveryKit.tsx';
@@ -1133,7 +1133,6 @@ const EXPORT_FORMATS: { value: ExportFormat; label: string; description: string;
   { value: 'csv', label: 'CSV', description: 'Unencrypted, for browsers and other apps.', icon: <FileSpreadsheet size={18} /> },
 ];
 
-/** One tile for backups: export and import, each opening its own dialog. */
 /** Browsers whose Keys extension may fill passwords, and connecting a new one. */
 function BrowserSection({ initial, connect, onConnectDone }: { initial: BrowserPairing[]; connect: boolean; onConnectDone: () => void }) {
   const [list, setList] = useState<BrowserPairing[]>(initial);
@@ -1259,6 +1258,7 @@ function BrowserSection({ initial, connect, onConnectDone }: { initial: BrowserP
   );
 }
 
+/** One tile for backups: export and import, each opening its own dialog. */
 function BackupSection({ credential, onImported }: { credential: Credential; onImported: () => Promise<void> }) {
   const [open, setOpen] = useState<'export' | 'import' | 'backups' | null>(null);
   const [session, setSession] = useState(0);
@@ -1468,6 +1468,7 @@ function ImportForm({ onImported, onDone }: { onImported: () => Promise<void>; o
       const res = await api.importVault(/\.(1pux|kdbx)$/i.test(file.name) ? { data: await fileBase64(file) } : { content: await file.text() }, password || undefined);
       toast(`Imported ${plural(res.imported, 'item')} from ${res.source}` + (res.skipped ? `, skipped ${res.skipped}` : ''));
       if (res.unsupported) toast(`${plural(res.unsupported, 'item')} left out: Keys has no place for that kind of item.`, 'error');
+      if (res.rejected) toast(`Couldn’t import ${someOf(res.rejected)}. Something in there is too long or not valid.`, 'error');
       await onImported();
       onDone();
     } catch (err) {

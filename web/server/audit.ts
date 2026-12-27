@@ -69,14 +69,14 @@ export function buildAuditReport(entries: Entry[], settings: Settings, now = Dat
     group.push(e);
     copies.set(key, group);
   }
-  const extras = (e: Entry) => JSON.stringify([e.notes, e.codes, e.customFields.map((f) => [f.label, f.value, f.hidden])]);
+  // What a copy has that the one being kept doesn't: removing it would lose this.
+  const own = (e: Entry) => [e.notes, e.codes, e.totp, e.urls, e.customFields.map((f) => [f.label, f.value, f.hidden]), e.passkeys.map((p) => p.credentialId), e.attachments.map((a) => a.id)];
+  const hasMore = (e: Entry, kept: Entry) => own(e).some((mine, i) => mine.length > 0 && JSON.stringify(mine) !== JSON.stringify(own(kept)[i]));
   const duplicateGroups: DuplicateGroup[] = [...copies.values()]
     .filter((group) => group.length > 1)
     .map((group) => {
       const sorted = [...group].sort((a, b) => b.updatedAt - a.updatedAt);
       const first = sorted[0]!;
-      const kept = extras(first);
-      const empty = extras({ ...first, notes: '', codes: '', customFields: [] });
       const retainedHistory = new Set((first.history ?? []).map((h) => JSON.stringify([h.password, h.changedAt])));
       return {
         username: sorted[0]!.username,
@@ -85,7 +85,7 @@ export function buildAuditReport(entries: Entry[], settings: Settings, now = Dat
           id: e.id,
           title: e.title,
           updatedAt: e.updatedAt,
-          extra: i > 0 && (e.url !== first.url || e.username !== first.username || (extras(e) !== kept && extras(e) !== empty) ||
+          extra: i > 0 && (e.url !== first.url || e.username !== first.username || hasMore(e, first) ||
             (e.history ?? []).some((h) => !retainedHistory.has(JSON.stringify([h.password, h.changedAt])))),
         })),
       };

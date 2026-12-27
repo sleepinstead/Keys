@@ -59,11 +59,13 @@ pub struct Presence {
     marked: Option<PathBuf>,
 }
 
-impl Presence {
-    pub fn new() -> Self {
+impl Default for Presence {
+    fn default() -> Self {
         Presence { id: device_id(), name: device_name(), marked: None }
     }
+}
 
+impl Presence {
     fn marker_for(&self, db_file: &str) -> PathBuf {
         Path::new(db_file).parent().unwrap_or(Path::new("/")).join(format!("{}{}.json", marker_prefix(db_file), self.id))
     }
@@ -120,7 +122,7 @@ impl Presence {
                 json!({ "name": crate::util::js_slice(name, 60), "platform": crate::util::js_slice(&platform, 20), "lastSeenAt": at as i64 }),
             ));
         }
-        out.sort_by(|a, b| b.0.cmp(&a.0));
+        out.sort_by_key(|o| std::cmp::Reverse(o.0));
         out.into_iter().map(|o| o.1).collect()
     }
 }

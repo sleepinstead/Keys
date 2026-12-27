@@ -262,6 +262,8 @@ test('a vault can be created with a 4 or 6-digit PIN instead of a password', asy
     assert.equal((await go('POST', '/pin', { pin: '730415', masterPassword: '4829' })).body.code, 'PIN_VAULT');
     r = await go('POST', '/export', { format: 'encrypted', masterPassword: '4829' });
     assert.equal(r.body.code, 'NEEDS_EXPORT_PASSWORD');
+    assert.equal((await go('POST', '/export', { format: 'json' })).body.error, 'Enter your PIN to export');
+    assert.equal((await go('POST', '/export', { format: 'json', masterPassword: '4820' })).body.error, 'Incorrect PIN');
 
     await go('POST', '/lock');
     assert.equal((await go('POST', '/unlock', { password: '4820' })).status, 401);

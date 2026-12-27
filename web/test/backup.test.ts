@@ -151,6 +151,17 @@ test('Bitwarden: a two-factor key Keys can’t read is kept as a hidden field, u
   }
 });
 
+test('an item with something too long in it is named, not counted as already there', async () => {
+  const { vault, store, key } = await fresh();
+  try {
+    const csv = `name,url,username,password\nLong,https://a.example/${'x'.repeat(2100)},ana,pw\nFine,https://b.example,ana,pw\nFine,https://b.example,ana,pw\n`;
+    const r = await importVault(vault, () => key, csv);
+    assert.deepEqual([r.imported, r.skipped, r.rejected], [1, 1, ['Long']]);
+  } finally {
+    store.close();
+  }
+});
+
 test('malformed and encrypted Bitwarden files return readable import errors', async () => {
   const { vault, store, key } = await fresh();
   try {

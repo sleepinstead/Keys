@@ -36,7 +36,7 @@ function clientData(type: 'webauthn.create' | 'webauthn.get', challenge: string,
 
 const authData = (rpId: string, flags: number, rest: Buffer = Buffer.alloc(0)) => Buffer.concat([sha256(rpId), Buffer.from([flags, 0, 0, 0, 0]), rest]);
 
-export interface NewPasskey {
+interface NewPasskey {
   rpId: string;
   userHandle: string;
   userName: string;

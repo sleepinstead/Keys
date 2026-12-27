@@ -352,8 +352,8 @@
       border: 1px solid #e7e7e9; border-radius: 16px;
       box-shadow: 0 24px 48px -12px rgba(10,10,10,.18), 0 8px 16px -8px rgba(10,10,10,.08);
       animation: in .16s cubic-bezier(.2,0,0,1); transform-origin: top left; user-select: none; }
-    .menu[data-above] { transform-origin: bottom left; }
-    @keyframes in { from { opacity: 0; transform: translateY(-4px) scale(.98); } }
+    .menu[data-above] { transform-origin: bottom left; --from: 4px; }
+    @keyframes in { from { opacity: 0; transform: translateY(var(--from, -4px)) scale(.98); } }
     .head { display: flex; align-items: center; gap: 7px; padding: 6px 8px 8px; color: #71717a;
       font-size: 12px; font-weight: 600; }
     .list { display: grid; gap: 2px; max-height: 248px; overflow-y: auto; overscroll-behavior: contain; }
@@ -361,7 +361,6 @@
       min-height: 46px; padding: 6px 8px; border-radius: 10px; cursor: pointer; }
     button:hover, button:focus-visible { background: #f4f4f5; }
     button:active { background: #ececee; }
-    
     .tile { flex: none; display: grid; place-items: center; width: 32px; height: 32px; overflow: hidden;
       border: 1px solid #e7e7e9; border-radius: 9px; background: #fafafa; color: #3f3f46;
       font-size: 13px; font-weight: 600; }
@@ -379,12 +378,12 @@
         box-shadow: 0 24px 56px -12px rgba(0,0,0,.75), 0 0 0 1px rgba(255,255,255,.04); }
       button:hover, button:focus-visible { background: #2a2b2e; }
       button:active { background: #313236; }
-      
       .tile { background: #1f2022; border-color: #2e3033; color: #cbced1; }
       .head, .sub, .foot button { color: #a5a8ad; }
       .foot { border-color: #2e3033; }
     }
-    @media (prefers-reduced-motion: reduce) { .menu { animation: none; } }`;
+    @media (prefers-reduced-motion: reduce) { .menu { animation-name: fade; } }
+    @keyframes fade { from { opacity: 0; } }`;
 
   let menuSeen = null;
   function close() {
@@ -771,7 +770,7 @@
       height: 34px; padding: 0 14px; border-radius: 10px; font-size: 13px; font-weight: 550; white-space: nowrap; cursor: pointer;
       transition: background .15s, color .15s, border-color .15s, transform .1s, opacity .15s; }
     .card .btn:active { transform: scale(.97); }
-    
+    .x:focus-visible, .card .btn:focus-visible { box-shadow: 0 0 0 1.5px var(--ring); }
     .card .btn[disabled] { cursor: default; opacity: .55; transform: none; }
     .card .btn.ghost { padding: 0 10px; color: var(--muted); }
     .card .btn.ghost:hover:not([disabled]) { background: var(--hover); color: var(--fg); }
@@ -798,8 +797,8 @@
         box-shadow: 0 24px 56px -12px rgba(0,0,0,.75), 0 0 0 1px rgba(255,255,255,.04); }
     }
     @media (prefers-reduced-motion: reduce) {
-      .card, .view, .card .btn { transition: none; }
-      .card[data-state] { opacity: 1; transform: none; }
+      .card, .view { transition-property: opacity; }
+      .card[data-state], .view[data-hidden], .card .btn:active { transform: none; }
       .done svg { animation: none; stroke-dashoffset: 0; }
     }`;
 
@@ -813,7 +812,7 @@
     if (!leaving) return;
     leaving.__seen?.stop();
     const card = leaving.__card;
-    if (now || !card || matchMedia('(prefers-reduced-motion: reduce)').matches) return leaving.remove();
+    if (now || !card) return leaving.remove();
     card.dataset.state = 'leaving';
     setTimeout(() => leaving.remove(), 170);
   }

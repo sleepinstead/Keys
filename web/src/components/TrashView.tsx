@@ -24,7 +24,6 @@ function PurgeDialog({
   onDone: (purged: number) => void;
 }) {
   const [secret, setSecret] = useState('');
-
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -48,8 +47,8 @@ function PurgeDialog({
       onDone(purged);
     } catch (err) {
       setError(errorMessage(err));
-        setSecret('');
-      } finally {
+      setSecret('');
+    } finally {
       setBusy(false);
     }
   }

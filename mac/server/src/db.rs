@@ -255,9 +255,9 @@ impl Store {
 
     fn migrate(conn: &Connection) -> Result<()> {
         let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        for v in version as usize..MIGRATIONS.len() {
+        for (v, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
             conn.execute_batch("BEGIN IMMEDIATE")?;
-            let step = conn.execute_batch(MIGRATIONS[v]).and_then(|_| conn.execute_batch(&format!("PRAGMA user_version = {}", v + 1)));
+            let step = conn.execute_batch(sql).and_then(|_| conn.execute_batch(&format!("PRAGMA user_version = {}", v + 1)));
             match step {
                 Ok(()) => conn.execute_batch("COMMIT")?,
                 Err(e) => {

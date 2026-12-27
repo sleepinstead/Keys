@@ -92,8 +92,19 @@ pub fn build_report(entries: &[Entry], settings: &Settings) -> Value {
         }
         copies.entry(key).or_default().push(e);
     }
-    let extras = |notes: &str, codes: &str, fields: &[crate::types::CustomField]| {
-        serde_json::to_string(&json!([notes, codes, fields.iter().map(|f| json!([f.label, f.value, f.hidden])).collect::<Vec<_>>()])).unwrap()
+    // What a copy has that the one being kept doesn't: removing it would lose this.
+    let own = |e: &Entry| -> Vec<Vec<String>> {
+        let d = &e.data;
+        let text = |s: &String| if s.is_empty() { vec![] } else { vec![s.clone()] };
+        vec![
+            text(&d.notes),
+            text(&d.codes),
+            text(&d.totp),
+            d.urls.clone(),
+            d.custom_fields.iter().map(|f| json!([f.label, f.value, f.hidden]).to_string()).collect(),
+            d.passkeys.iter().map(|p| p.credential_id.clone()).collect(),
+            d.attachments.iter().map(|a| a.id.clone()).collect(),
+        ]
     };
     let mut duplicate_groups: Vec<(usize, String, Value)> = vec![];
     for key in &copy_order {
@@ -102,21 +113,19 @@ pub fn build_report(entries: &[Entry], settings: &Settings) -> Value {
             continue;
         }
         let mut sorted: Vec<&Entry> = group.clone();
-        sorted.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+        sorted.sort_by_key(|e| std::cmp::Reverse(e.updated_at));
         let first = sorted[0];
-        let kept = extras(&first.data.notes, &first.data.codes, &first.data.custom_fields);
-        let empty = extras("", "", &[]);
+        let kept = own(first);
         let retained: HashSet<String> =
             first.data.history.iter().map(|h| serde_json::to_string(&json!([h.password, h.changed_at])).unwrap()).collect();
         let items: Vec<Value> = sorted
             .iter()
             .enumerate()
             .map(|(i, e)| {
-                let ex = extras(&e.data.notes, &e.data.codes, &e.data.custom_fields);
                 let extra = i > 0
                     && (e.data.url != first.data.url
                         || e.data.username != first.data.username
-                        || (ex != kept && ex != empty)
+                        || own(e).iter().zip(&kept).any(|(mine, theirs)| !mine.is_empty() && mine != theirs)
                         || e.data.history.iter().any(|h| !retained.contains(&serde_json::to_string(&json!([h.password, h.changed_at])).unwrap())));
                 json!({ "id": e.id, "title": e.data.title, "updatedAt": e.updated_at, "extra": extra })
             })

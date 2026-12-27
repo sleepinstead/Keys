@@ -314,7 +314,7 @@ struct ExportDialog: View {
                 Txt(f.2, 12.5, 400, pal.text3); Spacer(minLength: 0)
             }
                 .padding(15).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .box(pal.bg, border: on ? pal.text : s.hover ? pal.borderStrong : pal.border, radius: 12)
+                .box(s.fill(pal, pal.bg, pal.bg), border: on ? pal.text : s.hover ? pal.borderStrong : pal.border, radius: 12)
                 .overlay { if on { RoundedRectangle(cornerRadius: 13, style: .circular).inset(by: -1).strokeBorder(pal.text.color, lineWidth: 1) } }
                 .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: on)
         }
@@ -329,7 +329,7 @@ struct ExportDialog: View {
                 Txt(t.many, 13.5, 500, lines: 1)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 13).frame(height: 40).box(pal.bg, border: on ? pal.text3 : s.hover ? pal.borderStrong : pal.border, radius: 10)
+            .padding(.horizontal, 13).frame(height: 40).box(s.fill(pal, pal.bg, pal.bg), border: on ? pal.text3 : s.hover ? pal.borderStrong : pal.border, radius: 10)
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: on)
         }
         .help(last ? "Choose at least one" : "")
@@ -380,7 +380,7 @@ struct ImportDialog: View {
                         Spacer(minLength: 0)
                     }
                     .padding(19.5)
-                    .background(RoundedRectangle(cornerRadius: 16, style: .circular).fill((s.hover || over ? pal.hover : pal.subtle).color))
+                    .background(RoundedRectangle(cornerRadius: 16, style: .circular).fill(s.fill(pal, pal.hover, over ? pal.hover : pal.subtle).color))
                     .overlay { RoundedRectangle(cornerRadius: 16, style: .circular).strokeBorder((s.hover || over || s.focus ? pal.text3 : pal.borderStrong).color, style: StrokeStyle(lineWidth: 1.5, dash: s.focus ? [] : [4.5, 3])) }
                     .animation(Motion.quick, value: s.hover || over)
                 }
@@ -401,7 +401,7 @@ struct ImportDialog: View {
         focusControl("import-go", visible: false)
     }
     private func submit() {
-        struct Reply: Decodable { var imported: Int, skipped: Int, source: String, unsupported: Int? }
+        struct Reply: Decodable { var imported: Int, skipped: Int, source: String, unsupported: Int?, rejected: [String]? }
         guard let file, !busy else { return }
         busy = true
         error = nil
@@ -413,6 +413,7 @@ struct ImportDialog: View {
                 let r: Reply = try await Core.send("POST", "/import", body)
                 app.toast("Imported \(plural(r.imported, "item")) from \(r.source)" + (r.skipped > 0 ? ", skipped \(r.skipped)" : ""))
                 if let n = r.unsupported, n > 0 { app.toast("\(plural(n, "item")) left out: Keys has no place for that kind of item.", error: true) }
+                if let names = r.rejected { app.toast("Couldn’t import \(someOf(names)). Something in there is too long or not valid.", error: true) }
                 vault.reloadAll()
                 close()
             } catch {
@@ -454,7 +455,7 @@ struct CategoriesDialog: View {
                     } else {
                         Press(label: "Add category", radius: 0, action: { adding = true }) { s in
                             HStack(spacing: 10) { Icon("Plus", 15); Txt("Add category", 13.5, 500, s.hover ? pal.text : pal.text3) }.foregroundStyle((s.hover ? pal.text : pal.text3).color)
-                                .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).background((s.hover ? pal.subtle : .clear).color).animation(Motion.quick, value: s.hover)
+                                .padding(.horizontal, 16).frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).background(s.fill(pal, pal.subtle).color).animation(Motion.quick, value: s.hover)
                         }
                     }
                 }

@@ -9,9 +9,6 @@ pub struct Sessions {
     token: Option<String>,
     last_activity: i64,
     last_tick: i64,
-    /// Incremented on every open, rekey and lock, so the app can react (see App).
-    pub opened: u64,
-    pub locked: u64,
 }
 
 impl Sessions {
@@ -22,16 +19,13 @@ impl Sessions {
         let token = random_token();
         self.token = Some(token.clone());
         self.last_activity = now_ms();
-        self.opened += 1;
         token
     }
 
     pub fn rekey(&mut self, key: Key) {
-        if self.key.is_none() {
-            return;
+        if self.key.is_some() {
+            self.key = Some(key);
         }
-        self.key = Some(key);
-        self.opened += 1;
     }
 
     pub fn unlocked(&mut self, idle_ms: i64) -> bool {
@@ -67,12 +61,8 @@ impl Sessions {
     }
 
     pub fn lock(&mut self) {
-        let was = self.key.is_some();
         self.key = None; // Zeroizing wipes it
         self.token = None;
-        if was {
-            self.locked += 1;
-        }
     }
 
     pub fn expire_if_idle(&mut self, idle_ms: i64) {
@@ -81,9 +71,9 @@ impl Sessions {
         }
     }
 
-    /// Called every second. A long gap means the computer slept: it wakes up locked.
-    pub fn tick(&mut self, now: i64, idle_ms: i64) {
-        if self.last_tick > 0 && now - self.last_tick > 30_000 {
+    /// Called every second. A long gap means the computer slept: it wakes up locked, unless Settings says otherwise.
+    pub fn tick(&mut self, now: i64, idle_ms: i64, lock_on_sleep: bool) {
+        if lock_on_sleep && self.last_tick > 0 && now - self.last_tick > 30_000 {
             self.lock();
         }
         self.last_tick = now;
@@ -92,5 +82,24 @@ impl Sessions {
 
     pub fn is_open(&self) -> bool {
         self.key.is_some()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waking_from_sleep_locks_unless_switched_off() {
+        for (lock_on_sleep, open) in [(true, false), (false, true)] {
+            let mut s = Sessions::default();
+            s.open(Key::new(vec![1; 32]));
+            let now = now_ms();
+            s.tick(now, 3_600_000, lock_on_sleep);
+            s.tick(now + 5_000, 3_600_000, lock_on_sleep);
+            assert!(s.is_open(), "a short pause is fine");
+            s.tick(now + 600_000, 3_600_000, lock_on_sleep);
+            assert_eq!(s.is_open(), open);
+        }
     }
 }

@@ -47,7 +47,7 @@ enum Totp {
 struct CustomField: Codable, Equatable, Identifiable { var id: String; var label: String; var value: String; var hidden: Bool
     var json: [String: Any] { ["id": id, "label": label, "value": value, "hidden": hidden] } }
 struct HistoryItem: Decodable, Equatable { var password: String; var changedAt: Double }
-struct Breach: Decodable, Equatable { var count: Int; var checkedAt: Double }
+struct Breach: Decodable, Equatable { var count: Int }
 
 struct Entry: Decodable, Equatable, Identifiable {
     var id: String, type: EntryType, title: String, username: String, password: String, url: String, notes: String, codes: String
@@ -129,7 +129,7 @@ struct StorageInfo: Decodable, Equatable { var path: String; var isDefault: Bool
 struct Device: Decodable, Equatable { var name: String; var platform: String; var lastSeenAt: Double }
 struct Conflict: Decodable, Equatable, Identifiable { var path: String; var name: String; var modifiedAt: Double; var changes: Int; var id: String { path } }
 struct SyncStatus: Decodable, Equatable { var revision: String; var devices: [Device]; var conflicts: [Conflict] }
-struct PinStatus: Decodable, Equatable { var length: Int; var available: Bool; var attemptsLeft: Int }
+struct PinStatus: Decodable, Equatable { var length: Int; var available: Bool }
 
 struct Credential: Decodable, Equatable { var type: String; var length: Int?
     var isPin: Bool { type == "pin" }
@@ -152,10 +152,8 @@ struct DuplicateGroup: Decodable, Equatable {
 }
 struct AuditReport: Decodable, Equatable {
     struct Totals: Decodable, Equatable { var logins: Int, weak: Int, reused: Int, outdated: Int, breached: Int, unchecked: Int, duplicates: Int }
-    var generatedAt: Double, health: Int, totals: Totals, items: [AuditItem], reusedGroups: [[String]], duplicateGroups: [DuplicateGroup], breachCheckEnabled: Bool
+    var health: Int, totals: Totals, items: [AuditItem], reusedGroups: [[String]], duplicateGroups: [DuplicateGroup], breachCheckEnabled: Bool
 }
-struct ExportResult: Decodable { var filename: String; var mime: String; var content: String }
-struct ImportResult: Decodable { var imported: Int; var skipped: Int; var categoriesCreated: Int; var source: String; var unsupported: Int? }
 struct UpdateStatus: Decodable, Equatable { var state: String; var current: String?; var version: String?; var notes: String?; var dismissed: Bool?; var error: String? }
 
 // ---------------------------------------------------------------- util.ts
@@ -197,4 +195,6 @@ func formatDate(_ ts: Double) -> String {
 }
 
 func plural(_ n: Int, _ one: String, _ many: String? = nil) -> String { "\(n) \(n == 1 ? one : many ?? one + "s")" }
+/// The first few names of a list: "Mail, Bank, Work and 4 more".
+func someOf(_ names: [String]) -> String { names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " and \(names.count - 3) more" : "") }
 let cloudFolders = "iCloud Drive, Google Drive"

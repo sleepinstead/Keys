@@ -15,11 +15,11 @@ struct RecoveryKitDialog: View {
         Dialog(kit != nil ? "Your recovery key" : "Emergency kit",
                description: kit != nil ? "Print it or write it down now. Keys doesn’t keep it, so it can’t be shown again."
                    : "Keys makes a recovery key for you to print.\(on ? " Your earlier kit stops working." : "") Anyone with it and your database can open your vault.",
-               width: 420, onEnter: kit == nil ? submit : nil, onClose: close) {
+               width: 420, onEnter: kit == nil ? submit : nil, onClose: leave) {
             VStack(spacing: 16) {
                 if let kit {
                     HStack(spacing: 8) {
-                        Txt(kit.recoveryKey, 15, 400, lh: 1.7, ls: 0.03, mono: true).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                        Txt(twoLines(kit.recoveryKey), 15, 400, lh: 1.7, ls: 0.03, mono: true).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                         CopyBtn("Copy recovery key") { await app.copy(kit.recoveryKey, "recovery key") }
                     }
                     .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 10)).box(pal.subtle, border: pal.border, radius: 12)
@@ -29,10 +29,14 @@ struct RecoveryKitDialog: View {
                 if let error { FormError(error, center: true) }
             }
         } foot: {
-            Btn(kit != nil ? "Done" : "Cancel", .outline, action: close)
-            if let kit { Btn("Print", .primary, icon: Glyph("Printer", 15)) { KitSheet.print(kit) } } else { Btn("Create kit", .primary, loading: busy, disabled: current.isEmpty, action: submit) }
+            Btn(kit != nil ? "Done" : "Cancel", .outline, action: leave)
+            if let kit { Btn("Print", .primary, icon: Glyph("Printer", 15)) { KitSheet.print(kit, pin: credential.isPin) } } else { Btn("Create kit", .primary, loading: busy, disabled: current.isEmpty, action: submit) }
         }
     }
+    /// Four groups on each line. The line break is ignored when the key is typed or pasted back.
+    private func twoLines(_ key: String) -> String { String(key.prefix(20)) + "\n" + key.dropFirst(20) }
+    /// Not while the key is being made: it's shown once, and the earlier one has already stopped working.
+    private func leave() { if !busy { close() } }
     private func submit() {
         guard !current.isEmpty, !busy else { return }
         busy = true
@@ -47,7 +51,7 @@ struct RecoveryKitDialog: View {
 
 /// The sheet of paper.
 @MainActor enum KitSheet {
-    static func view(_ kit: RecoveryKit, width: CGFloat) -> NSTextView {
+    static func view(_ kit: RecoveryKit, pin: Bool, width: CGFloat) -> NSTextView {
         let out = NSMutableAttributedString()
         func add(_ s: String, _ size: CGFloat = 12, bold: Bool = false, mono: Bool = false, before: CGFloat = 0, after: CGFloat = 4) {
             let p = NSMutableParagraphStyle()
@@ -62,7 +66,7 @@ struct RecoveryKitDialog: View {
         add("Your database", bold: true, before: 18)
         add(kit.path)
         add("To use it", bold: true, before: 18)
-        add("1. Open Keys and choose “Forgot your password?” on the lock screen.")
+        add("1. Open Keys and choose “Forgot your \(pin ? "PIN" : "password")?” on the lock screen.")
         add("2. Type the recovery key above.")
         add("3. Choose a new master password, then make a new kit: this key works once.")
         add("Made \(formatDate(kit.createdAt)). Anyone with this page and your database can open your vault. Changing your password or PIN ends this kit.", before: 18)
@@ -73,12 +77,12 @@ struct RecoveryKitDialog: View {
         v.sizeToFit()
         return v
     }
-    static func print(_ kit: RecoveryKit) {
+    static func print(_ kit: RecoveryKit, pin: Bool) {
         let info = NSPrintInfo.shared.copy() as! NSPrintInfo
         (info.leftMargin, info.rightMargin, info.topMargin, info.bottomMargin) = (54, 54, 54, 54)
         info.isVerticallyCentered = false
         info.horizontalPagination = .fit
-        let job = NSPrintOperation(view: view(kit, width: info.paperSize.width - 108), printInfo: info)
+        let job = NSPrintOperation(view: view(kit, pin: pin, width: info.paperSize.width - 108), printInfo: info)
         job.jobTitle = "Keys emergency kit"
         if let w = FocusCenter.shared.window { job.runModal(for: w, delegate: nil, didRun: nil, contextInfo: nil) } else { job.run() }
     }

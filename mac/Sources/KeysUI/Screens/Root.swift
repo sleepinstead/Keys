@@ -19,22 +19,26 @@ public struct RootView: View {
                     case .lock(let id):
                         LockScreen(status: app.status!, onUnlocked: { app.set($0) }, onStorageChanged: { NotificationCenter.default.post(name: Core.onLocked, object: nil) })
                             .id(id)
-                            .transition(Motion.reduced ? .identity : .asymmetric(insertion: .opacity.animation(Motion.ease(app.generation > 0 ? 0.35 : 0.2)), removal: .opacity.animation(Motion.ease(0.28))))
+                            .transition(.asymmetric(insertion: .opacity.animation(Motion.fade(app.generation > 0 ? 0.35 : 0.2)), removal: .opacity.animation(Motion.fade(0.28))))
                             .zIndex(app.status?.unlocked == true ? 0 : 1)
                     case .vault(let g):
                         if let vault = app.vault {
                             VaultShell(vault: vault).id("vault\(g)")
                                 // Stays put under the lock screen as that fades in, instead of flashing to blank.
-                                .transition(Motion.reduced ? .identity : .asymmetric(insertion: .opacity.animation(Motion.ease(0.2)), removal: .opacity.animation(.linear(duration: 0.05).delay(0.35))))
+                                .transition(.asymmetric(insertion: .opacity.animation(Motion.fade(0.2)), removal: .opacity.animation(.linear(duration: 0.05).delay(0.35))))
                         }
                     }
                 }
-                .animation(Motion.quick, value: app.screen)
+                .animation(Motion.fade(0.15), value: app.screen)
                 .layerHost()
                 .environment(app)
                 QuestionLayer().environment(app)
-                UpdateCard(updates: app.updates)
-                ToastStack().environment(app)
+                VStack(alignment: .trailing, spacing: 8) {
+                    ToastStack().environment(app)
+                    UpdateCard(updates: app.updates)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
                 TipLayer()
             }
         }
@@ -80,13 +84,11 @@ private struct ToastStack: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 8) {
             ForEach(app.toasts.suffix(3)) { t in
-                ToastCard(toast: t).transition(Motion.reduced ? .identity : .offset(x: 16).combined(with: .opacity))
+                ToastCard(toast: t).transition(Motion.reduced ? .opacity : .offset(x: 16).combined(with: .opacity))
             }
         }
         .frame(maxWidth: 380, alignment: .trailing)
-        .animation(Motion.ease(0.18), value: app.toasts)
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .animation(Motion.fade(0.18), value: app.toasts)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Notifications")
     }
@@ -113,7 +115,7 @@ private struct ToastCard: View {
                     app.dismiss(toast)
                     return true
                 }, action: { app.dismiss(toast); toast.run?() }) { s in
-                    Txt(action, 13.5, 600, ink, lines: 1).fixedSize().padding(.horizontal, 10).padding(.vertical, 4).box(ink.alpha(s.hover ? 0.24 : 0.16), radius: 8)
+                    Txt(action, 13.5, 600, ink, lines: 1).fixedSize().padding(.horizontal, 10).padding(.vertical, 4).box(ink.alpha(s.down ? 0.32 : s.hover ? 0.24 : 0.16), radius: 8)
                         .onChange(of: s.focus) { _, on in app.holdToasts(.keyboard, on) }
                 }
             }
@@ -129,8 +131,8 @@ private struct ToastCard: View {
         .accessibilityElement(children: .contain)
     }
     private var swipe: some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-            .onChanged { g in 
+        DragGesture(minimumDistance: 3, coordinateSpace: .global)
+            .onChanged { g in
                 let d = g.translation, side = across ?? (abs(d.width) > abs(d.height)), along = side ? d.width : d.height
                 across = side
                 most = max(most, along)
@@ -140,9 +142,11 @@ private struct ToastCard: View {
                 let v = along > 0 ? along : -sqrt(-along)
                 offset = side ? CGSize(width: v, height: 0) : CGSize(width: 0, height: v)
             }
-            .onEnded { _ in
-                let gone = !cancelled && max(offset.width, offset.height) > 40
-                withAnimation(Motion.ease(0.18)) { offset = .zero }
+            .onEnded { g in
+                // A flick counts for where it was going, and the message leaves that way.
+                let side = across == true, going = side ? g.predictedEndTranslation.width : g.predictedEndTranslation.height
+                let gone = !cancelled && max(side ? offset.width : offset.height, going) > 40
+                withAnimation(Motion.fade(0.18)) { offset = !gone ? .zero : side ? CGSize(width: max(offset.width, going), height: 0) : CGSize(width: 0, height: max(offset.height, going)) }
                 (across, most, cancelled) = (nil, 0, false)
                 if gone { app.dismiss(toast) }
             }
@@ -172,13 +176,11 @@ private struct UpdateCard: View {
                 .padding(EdgeInsets(top: 19, leading: 19, bottom: 17, trailing: 19))
                 .frame(width: 320, alignment: .leading)
                 .box(pal.subtle, border: pal.border, radius: 16, shadow: pal.shadowLG)
-                .transition(Motion.reduced ? .identity : .asymmetric(insertion: .offset(y: 8).combined(with: .opacity), removal: .identity))
+                .transition(Motion.reduced ? .opacity : .offset(y: 8).combined(with: .opacity))
                 .accessibilityElement(children: .contain).accessibilityLabel("Update available")
             }
         }
-        .animation(Motion.smooth, value: shown)
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+        .animation(Motion.fade(0.22), value: shown)
     }
     private func button(_ title: String, _ action: String, primary: Bool = false) -> some View {
         Press(label: title, scale: 0.97, radius: 9, action: { updates.run(action) }) { s in

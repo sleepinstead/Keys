@@ -261,7 +261,6 @@ pub unsafe extern "C" fn keys_request(
         let (status, mut out) = tokio::spawn(async move { core.request(&method, &path, body).await })
             .await
             .unwrap_or_else(|_| (500, br#"{"error":"Something went wrong in Keys"}"#.to_vec()));
-        let ctx = ctx;
         reply(ctx.0, status as i32, out.as_ptr(), out.len());
         out.zeroize();
     });
@@ -275,7 +274,7 @@ pub fn call(name: &str, input: &Value) -> Value {
             Err(e) => json!({ "error": e }),
         },
         "entropy" => json!(generator::entropy(&options())),
-        "pin_problem" => json!(generator::pin_problem(input["pin"].as_str().unwrap_or(""), input["length"].as_u64().unwrap_or(0) as usize)),
+        "weak_pin" => json!(input["pin"].as_str().is_some_and(keys_server::validate::is_weak_pin)),
         "host" => json!(keys_server::util::host_of(input.as_str().unwrap_or(""))),
         // The current code and how long each lasts (s); null if the key can't be read.
         "totp" => match keys_server::totp::parse(input["key"].as_str().unwrap_or("")) {

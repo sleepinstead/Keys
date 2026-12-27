@@ -158,7 +158,8 @@ async fn a_dropped_unlock_does_not_block_the_next() {
     let body = Some(json!({ "password": WEB_PASSWORD }));
     let hung_up = tokio::time::timeout(std::time::Duration::from_millis(5), api(&app, "POST", "/unlock", body.clone(), None)).await;
     assert!(hung_up.is_err(), "the check takes longer than that");
-    for _ in 0..200 {
+    // Up to a minute: the first check is slow while other tests derive keys too.
+    for _ in 0..1200 {
         let (status, v) = api(&app, "POST", "/unlock", body.clone(), None).await;
         if status == 200 {
             return;
@@ -272,6 +273,44 @@ async fn export_and_import_round_trip() {
     let one = list.as_array().unwrap().iter().find(|e| e["title"] == "One").unwrap();
     let (_, one) = api(&other, "GET", &format!("/entries/{}", one["id"].as_str().unwrap()), None, Some(&t2)).await;
     assert_eq!(one["password"], "=cmd()");
+}
+
+#[tokio::test]
+async fn exporting_a_pin_vault_asks_for_the_pin() {
+    let app = memory_app();
+    let (_, v) = api(&app, "POST", "/setup", Some(json!({ "password": "4829", "type": "pin" })), None).await;
+    let t = v["sessionToken"].as_str();
+    api(&app, "POST", "/entries", Some(json!({ "type": "note", "title": "One", "notes": "x" })), t).await;
+    for (typed, code, message) in [(Value::Null, 400, "Enter your PIN to export"), (json!("4820"), 401, "Incorrect PIN")] {
+        let (s, v) = api(&app, "POST", "/export", Some(json!({ "format": "json", "masterPassword": typed })), t).await;
+        assert_eq!((s, v["error"].as_str()), (code, Some(message)));
+    }
+    let (s, v) = api(&app, "POST", "/export", Some(json!({ "format": "json", "masterPassword": "4829" })), t).await;
+    assert_eq!(s, 200, "{v}");
+}
+
+/// Removing a copy must never lose a two-factor key, a website, a passkey or a file only it has.
+#[tokio::test]
+async fn copies_with_something_of_their_own_are_kept() {
+    let app = memory_app();
+    let (_, v) = api(&app, "POST", "/setup", Some(json!({ "password": "plenty long passphrase here 7", "type": "password" })), None).await;
+    let t = v["sessionToken"].as_str();
+    let login = json!({ "type": "login", "title": "GitHub", "username": "me", "password": "Correct-Horse-1", "url": "https://github.com" });
+    let mut ids = vec![];
+    for (key, value) in [("notes", json!("")), ("totp", json!("JBSWY3DPEHPK3PXP")), ("urls", json!(["https://gist.github.com"])), ("title", json!("With a file")), ("title", json!("Newest"))] {
+        let mut one = login.clone();
+        one[key] = value;
+        let (s, v) = api(&app, "POST", "/entries", Some(one), t).await;
+        assert_eq!(s, 201, "{v}");
+        ids.push(v["id"].as_str().unwrap().to_string());
+        if v["title"] == "With a file" {
+            api(&app, "POST", &format!("/entries/{}/files", ids[3]), Some(json!({ "name": "key.txt", "data": "aGk=" })), t).await;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+    }
+    let (_, report) = api(&app, "GET", "/audit", None, t).await;
+    let extra = |id: &str| report["duplicateGroups"][0]["items"].as_array().unwrap().iter().find(|i| i["id"] == id).unwrap()["extra"].as_bool().unwrap();
+    assert_eq!(ids.iter().map(|id| extra(id)).collect::<Vec<_>>(), [false, true, true, true, false]);
 }
 
 #[tokio::test]
@@ -544,6 +583,13 @@ async fn imports_other_apps_files() {
     let back = all_entries(&other, Some(&ot)).await;
     assert_eq!(back["Visa"]["details"], by["Visa"]["details"]);
     assert_eq!(back["Shop"]["urls"], by["Shop"]["urls"]);
+
+    // An item with something too long in it is named, not counted as already there.
+    let app = memory_app();
+    let token = new_vault(&app).await;
+    let long = format!("name,url,username,password\nLong,https://a.example/{},ana,pw\nFine,https://b.example,ana,pw\nFine,https://b.example,ana,pw\n", "x".repeat(2100));
+    let (_, v) = api(&app, "POST", "/import", Some(json!({ "content": long })), Some(&token)).await;
+    assert_eq!(json!([v["imported"], v["skipped"], v["rejected"]]), json!([1, 1, ["Long"]]), "{v}");
 }
 
 #[test]

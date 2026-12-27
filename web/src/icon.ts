@@ -1,5 +1,5 @@
 /** Item icons are stored as small square PNGs so the vault stays light. */
-export const ICON_SIZE = 128;
+const ICON_SIZE = 128;
 
 function readAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {

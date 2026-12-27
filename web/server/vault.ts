@@ -67,7 +67,7 @@ export const MIN_MASTER_LENGTH = 10;
 
 const DEFAULT_CATEGORIES = ['Personal', 'Work', 'Finance', 'Social', 'Development'];
 
-export interface EntryExtras {
+interface EntryExtras {
   id?: string;
   createdAt?: number;
   passwordUpdatedAt?: number;

@@ -1,5 +1,5 @@
 /** The fields of cards and identities, in the order they're shown. Same list as mac/server/src/types.rs. */
-export interface DetailField {
+interface DetailField {
   key: string;
   label: string;
   /** Shown as dots until revealed, and cleared from the clipboard after copying. */
@@ -8,7 +8,7 @@ export interface DetailField {
   placeholder?: string;
 }
 
-export const CARD_FIELDS: readonly DetailField[] = [
+const CARD_FIELDS: readonly DetailField[] = [
   { key: 'holder', label: 'Name on card' },
   { key: 'number', label: 'Card number', secret: true, mono: true },
   { key: 'expiry', label: 'Expires', mono: true, placeholder: 'MM/YY' },
@@ -16,7 +16,7 @@ export const CARD_FIELDS: readonly DetailField[] = [
   { key: 'pin', label: 'PIN', secret: true, mono: true },
 ];
 
-export const IDENTITY_FIELDS: readonly DetailField[] = [
+const IDENTITY_FIELDS: readonly DetailField[] = [
   { key: 'firstName', label: 'First name' },
   { key: 'lastName', label: 'Last name' },
   { key: 'email', label: 'Email' },
@@ -33,7 +33,7 @@ export const IDENTITY_FIELDS: readonly DetailField[] = [
 
 export const detailFields = (type: string): readonly DetailField[] => (type === 'card' ? CARD_FIELDS : type === 'identity' ? IDENTITY_FIELDS : []);
 
-export function cardBrand(number: string): string {
+function cardBrand(number: string): string {
   const n = number.replace(/\D/g, '');
   if (/^4/.test(n)) return 'Visa';
   if (/^(5[1-5]|2(22[1-9]|2[3-9]|[3-6]|7[01]|720))/.test(n)) return 'Mastercard';

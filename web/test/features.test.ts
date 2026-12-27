@@ -138,6 +138,12 @@ test('waking from sleep finds Keys locked', () => {
   sessions.tick(Date.now() + 10 * 60_000);
   assert.ok(!sessions.unlocked);
   sessions.dispose();
+
+  const stays = new SessionManager(() => 60 * 60_000, () => false);
+  stays.open(Buffer.alloc(32, 1));
+  stays.tick(Date.now() + 10 * 60_000);
+  assert.ok(stays.unlocked, '“Lock when this computer sleeps” is off');
+  stays.dispose();
 });
 
 test('imports KeePass files of both versions', async () => {

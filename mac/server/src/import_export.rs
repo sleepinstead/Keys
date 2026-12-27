@@ -422,6 +422,7 @@ pub fn import_parsed(store: &mut Store, key: &[u8], parsed: Parsed) -> Result<Va
 
     let mut imported = 0usize;
     let mut skipped = 0usize;
+    let mut rejected: Vec<String> = vec![];
     let mut categories_created = 0usize;
     store.transaction(|s| {
         let mut existing: HashMap<String, usize> = HashMap::new();
@@ -459,8 +460,13 @@ pub fn import_parsed(store: &mut Store, key: &[u8], parsed: Parsed) -> Result<Va
                 (Some(r), Some(list)) => json!(list.get(r as usize).and_then(|i| i.as_str()).unwrap_or("")),
                 _ => raw.get("icon").cloned().unwrap_or(Value::Null),
             };
+            // What to call an item that can't be imported, so it can be found in the other app.
+            let name = || match raw.get("title").and_then(|t| t.as_str()).map(str::trim) {
+                Some(t) if !t.is_empty() => crate::util::js_slice(t, 60),
+                _ => "An unnamed item".to_string(),
+            };
             let Some(obj) = raw.as_object() else {
-                skipped += 1;
+                rejected.push(name());
                 continue;
             };
             let mut with = obj.clone();
@@ -468,7 +474,7 @@ pub fn import_parsed(store: &mut Store, key: &[u8], parsed: Parsed) -> Result<Va
             with.insert("categoryId".into(), Value::Null);
             importers::place_totp(&mut with);
             let Ok(mut input) = sanitize_entry_input(&Value::Object(with)) else {
-                skipped += 1;
+                rejected.push(name());
                 continue;
             };
             let id = raw
@@ -529,6 +535,9 @@ pub fn import_parsed(store: &mut Store, key: &[u8], parsed: Parsed) -> Result<Va
     let mut out = json!({ "imported": imported, "skipped": skipped, "categoriesCreated": categories_created, "source": source });
     if unsupported > 0 {
         out["unsupported"] = json!(unsupported);
+    }
+    if !rejected.is_empty() {
+        out["rejected"] = json!(rejected);
     }
     Ok(out)
 }

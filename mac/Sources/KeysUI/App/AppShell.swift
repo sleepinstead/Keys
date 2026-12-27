@@ -136,16 +136,27 @@ import SwiftUI
         let services = item("Services", nil), servicesMenu = NSMenu()
         services.submenu = servicesMenu
         NSApp.servicesMenu = servicesMenu
-        _ = add("Keys", [item("About Keys", "orderFrontStandardAboutPanel:"), .separator(), services, .separator(), item("Hide Keys", "hide:", "h"), item("Hide Others", "hideOtherApplications:", "h", [.command, .option]),
+        _ = add("Keys", [item("About Keys", "orderFrontStandardAboutPanel:"), .separator(), item("Settings…", "showSettings:", ","), .separator(), services, .separator(), item("Hide Keys", "hide:", "h"), item("Hide Others", "hideOtherApplications:", "h", [.command, .option]),
                          .separator(), item("Quit Keys", "terminate:", "q")])
-        _ = add("File", [item("Close Window", "performClose:", "w")])
+        _ = add("File", [item("New Item", "newItem:", "n"), .separator(), item("Lock Keys", "lockKeys:", "l", [.command, .shift]), .separator(), item("Close Window", "performClose:", "w")])
         _ = add("Edit", [item("Undo", "undo:", "z"), item("Redo", "redo:", "z", [.command, .shift]), .separator(), item("Cut", "cut:", "x"), item("Copy", "copy:", "c"), item("Paste", "paste:", "v"), item("Select All", "selectAll:", "a")])
         _ = add("View", [item("Enter Full Screen", "toggleFullScreen:", "f", [.command, .control])])
         NSApp.windowsMenu = add("Window", [item("Minimize", "performMiniaturize:", "m"), item("Zoom", "performZoom:"), .separator(), item("Close Window", "performClose:", "w")])
         NSApp.helpMenu = add("Help", [])
         return bar
     }
-    public func validateMenuItem(_ i: NSMenuItem) -> Bool { true }
+    /// The vault, when it can take a menu command: unlocked, with no dialog in the way.
+    private var free: VaultModel? { FocusCenter.shared.layers.count > 1 ? nil : AppModel.shared.vault }
+    public func validateMenuItem(_ i: NSMenuItem) -> Bool {
+        switch i.action {
+        case #selector(showSettings), #selector(newItem): free != nil
+        case #selector(lockKeys): AppModel.shared.vault != nil
+        default: true
+        }
+    }
+    @objc private func showSettings(_ s: Any?) { show(search: false); free?.openSettings() }
+    @objc private func newItem(_ s: Any?) { show(search: false); free?.openEditor(nil) }
+    @objc private func lockKeys(_ s: Any?) { AppModel.shared.lock() }
 }
 
 /// Keeps text in our fields editable with one shared editor and no surprises from the system.

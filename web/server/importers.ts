@@ -10,7 +10,7 @@ import type { EntryType, Passkey } from '../shared/types.ts';
  * Other password managers' own files, turned into Keys' portable items (see PortableEntry).
  * Same rules as mac/server/src/importers.rs: change both together.
  */
-export interface Foreign {
+interface Foreign {
   type: EntryType;
   title: string;
   username: string;
@@ -186,7 +186,7 @@ export function fromLastPassNote(title: string, extra: string): Foreign {
 // ----------------------------------------------------------- 1Password (.1pux)
 
 /** Reads a zip's files. Only what .1pux needs: stored or deflated, no encryption, no zip64. */
-export function unzip(zip: Buffer, maxBytes = 400 * 1024 * 1024): Map<string, Buffer> {
+function unzip(zip: Buffer, maxBytes = 400 * 1024 * 1024): Map<string, Buffer> {
   const bad = () => new HttpError(400, 'That file is damaged');
   const out = new Map<string, Buffer>();
   let end = zip.length - 22;

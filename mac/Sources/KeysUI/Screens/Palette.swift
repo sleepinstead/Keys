@@ -47,12 +47,11 @@ struct CommandPalette: View {
             VStack(spacing: 0) {
                 HStack(spacing: 11) {
                     Icon("Search", 17).foregroundStyle(pal.text3.color)
-                    Input("Search items and commands", text: Binding { query } set: { query = $0; at = 0 }, placeholder: "Search items or type a command", auto: true, bare: true, height: 52, font: 15.5) { pick(list, on) }
+                    Input("Search items and commands", text: Binding { query } set: { query = $0; at = 0 }, placeholder: "Search items or type a command", auto: true, bare: true, height: 52, font: 15.5, onSubmit: { pick(list, on) })
                     Press(label: "Close search", radius: 6, closes: true, action: close) { _ in Kbd("Esc") }
                 }
                 .padding(.leading, 16).padding(.trailing, 14).frame(height: 53).padding(.bottom, 1).lineBelow(pal.border)
-                // The web list's "no matches" line keeps its padding while it's empty.
-                ZStack { if list.isEmpty { Txt("No items or commands match “\(query)”.", 14, 400, pal.text3, align: .center) } }.padding(.horizontal, 16).padding(.vertical, 28).frame(maxWidth: .infinity)
+                if list.isEmpty { Txt("No items or commands match “\(query)”.", 14, 400, pal.text3, align: .center).padding(.horizontal, 16).padding(.vertical, 28).frame(maxWidth: .infinity) }
                 ScrollViewReader { scroll in
                     FitScroll {
                         VStack(alignment: .leading, spacing: 0) {

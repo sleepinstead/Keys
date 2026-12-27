@@ -54,7 +54,7 @@ export function Tooltip({
 
 // ---------------------------------------------------------------- buttons
 
-type Variant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'link';
+type Variant = 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger';
 
 export function Button({
   variant = 'outline',
@@ -165,7 +165,7 @@ export function FolderIcon({ color, size = 16 }: { color?: CategoryColor | null;
 }
 
 /** Neutral tile with the item's first letter, or its picture when it has one. Every kind starts with the letter. */
-export function Monogram({ title, size = 'md', icon }: { seed?: string; title: string; type: EntryType; size?: 'sm' | 'md' | 'lg'; icon?: string }) {
+export function Monogram({ title, size = 'md', icon }: { title: string; type: EntryType; size?: 'sm' | 'md' | 'lg'; icon?: string }) {
   const letter = (title.match(/[\p{L}\p{N}]/u)?.[0] ?? '?').toUpperCase();
   const tint = icon?.startsWith('tint:') ? (icon.slice(5) as CategoryColor) : null;
   const isImage = !!icon && icon !== 'none' && !tint;
@@ -226,7 +226,7 @@ export const STRENGTH_WORDS = ['Very weak', 'Weak', 'Fair', 'Strong', 'Very stro
 export const STRENGTH_TONE: readonly ('bad' | 'warn' | 'good')[] = ['bad', 'bad', 'warn', 'good', 'good'];
 
 /** Four segments that fill with the zxcvbn score. */
-export function StrengthMeter({ result }: { result: StrengthResult | null; showWarning?: boolean }) {
+export function StrengthMeter({ result }: { result: StrengthResult | null }) {
   const score = result?.score ?? -1;
   const tone = score < 0 ? 'none' : STRENGTH_TONE[score];
   const filled = score < 0 ? 0 : Math.max(1, score);
@@ -333,6 +333,16 @@ export function EmptyState({ icon, title, children }: { icon?: ReactNode; title:
   );
 }
 
+/**
+ * What a popup shows. Its owner forgets the item (or the step) the moment it closes, so while it fades
+ * out it keeps what it last showed open.
+ */
+function useHeld<T>(open: boolean, value: T): T {
+  const held = useRef(value);
+  if (open) held.current = value;
+  return held.current;
+}
+
 // ------------------------------------------------------------------- menu
 
 export interface MenuItem {
@@ -396,14 +406,16 @@ export function useContextMenu<T>() {
   return { menu, open, close };
 }
 
-export function ContextMenu({ at, items, label, onClose, returnTo }: { at: { x: number; y: number } | null; items: MenuItem[]; label: string; onClose: () => void; returnTo?: HTMLElement | null }) {
+export function ContextMenu({ onClose, ...now }: { at: { x: number; y: number } | null; items: MenuItem[]; label: string; onClose: () => void; returnTo?: HTMLElement | null }) {
+  const open = now.at !== null;
+  const { at, items, label, returnTo } = useHeld(open, now);
   const anchor = useMemo(() => at ? {
     contextElement: returnTo ?? undefined,
     getBoundingClientRect: () => new DOMRect(at.x, at.y, 0, 0),
   } : null, [at, returnTo]);
 
   return (
-    <BaseMenu.Root open={at !== null} onOpenChange={(open) => { if (!open) onClose(); }} modal={false}>
+    <BaseMenu.Root open={open} onOpenChange={(open) => { if (!open) onClose(); }} modal={false}>
       <BaseMenu.Portal>
         <BaseMenu.Positioner className="menu-positioner" anchor={anchor} align="start" collisionPadding={8}>
           <BaseMenu.Popup aria-label={label} className="menu menu-context" finalFocus={() => returnTo ?? false}>
@@ -455,16 +467,8 @@ export function Menu({
 export function Dialog({
   open,
   onClose,
-  title,
-  description,
-  children,
-  footer,
-  size = 'md',
-  hideClose,
-  bare,
-  className = '',
-  placement = 'center',
   returnFocus,
+  ...now
 }: {
   open: boolean;
   onClose: () => void;
@@ -481,6 +485,7 @@ export function Dialog({
   returnFocus?: () => HTMLElement | null;
 }) {
   const panel = useRef<HTMLDivElement>(null);
+  const { title, description, children, footer, size = 'md', hideClose, bare, className = '', placement = 'center' } = useHeld(open, now);
 
   return (
     <BaseDialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>

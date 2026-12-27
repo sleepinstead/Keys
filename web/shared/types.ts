@@ -24,7 +24,7 @@ export const MAX_FILES = 10;
 export const MAX_WEBSITES = 20;
 
 /** A passkey as the app sees it. The private key never leaves the server except in a backup. */
-export interface PasskeyInfo {
+interface PasskeyInfo {
   credentialId: string;
   rpId: string;
   userName: string;
@@ -46,12 +46,12 @@ export interface CustomField {
   hidden: boolean;
 }
 
-export interface PasswordHistoryItem {
+interface PasswordHistoryItem {
   password: string;
   changedAt: number;
 }
 
-export interface BreachResult {
+interface BreachResult {
   count: number;
   checkedAt: number;
 }
@@ -349,6 +349,8 @@ export interface ImportResult {
   categoriesCreated: number;
   source: string;
   unsupported?: number;
+  /** Names of the items left out because something in them is too long or not valid. */
+  rejected?: string[];
 }
 
 export interface ApiError {

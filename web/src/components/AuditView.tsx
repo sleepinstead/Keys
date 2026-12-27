@@ -360,9 +360,9 @@ export function AuditView({ onOpen, onReport, onEntriesChanged }: { onOpen: (id:
         toast(n === 0 ? 'Audit complete. Everything looks healthy' : `Audit complete. ${plural(n, 'login')} need${n === 1 ? 's' : ''} attention`);
       }
     } catch (e) {
-      setError(errorMessage(e));
+      if (mine === seq.current) setError(errorMessage(e));
     } finally {
-      setLoading(false);
+      if (mine === seq.current) setLoading(false);
     }
   };
 
@@ -375,7 +375,8 @@ export function AuditView({ onOpen, onReport, onEntriesChanged }: { onOpen: (id:
     setError(null);
     try {
       if (!settings.breachCheckEnabled) await updateSettings({ breachCheckEnabled: true });
-      const mine = ++seq.current;
+      const mine = ++seq.current; // a report still on its way would be older than this one
+      setLoading(false);
       const next = await api.checkBreaches();
       if (mine !== seq.current) return;
       setReport(next);

@@ -271,7 +271,7 @@ struct EditorDialog: View {
     }
 }
 
-/// `initial={{opacity: 0, y: 4}}` over 0.18 s, each time the identity changes but not on the first.
+/// `initial={{opacity: 0, y: 4}}` over 0.18 s, each time the identity changes.
 private struct FadeUp: ViewModifier {
     @State private var on = Motion.reduced
     func body(content: Content) -> some View {
@@ -342,7 +342,7 @@ private struct CodeBlock: View {
             if removable {
                 Press(label: "Remove code \(index + 1)", radius: 6, action: remove) { s in
                     Icon("X", 13).foregroundStyle((s.hover ? pal.danger : pal.text4).color).frame(width: 22, height: 22)
-                        .box(s.hover ? pal.danger.alpha(0.1) : .clear, radius: 6).opacity(hover || s.focus ? 1 : 0).animation(Motion.quick, value: hover)
+                        .box(s.down ? pal.danger.alpha(0.18) : s.hover ? pal.danger.alpha(0.1) : .clear, radius: 6).opacity(hover || s.focus ? 1 : 0).animation(Motion.quick, value: hover)
                 }
                 .padding(.trailing, 7)
             }

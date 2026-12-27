@@ -153,7 +153,23 @@ struct Swatch: View {
     var action: () -> Void
     @State private var hover = false
     @Environment(\.pal) private var pal
+    private struct Dip: ButtonStyle {
+        func makeBody(configuration c: Configuration) -> some View {
+            c.label.scaleEffect(c.isPressed && !Motion.reduced ? 0.94 : 1).animation(c.isPressed ? .easeOut(duration: 0.08) : Motion.smooth, value: c.isPressed)
+        }
+    }
     var body: some View {
+        Button(action: action) { dot }.buttonStyle(Dip())
+            .hover($hover)
+            .help(label)
+            .background(AuditMark(label: label))
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction(.default, action)
+    }
+    private var dot: some View {
         Circle().fill((color ?? pal.bg).color)
             .overlay {
                 if color == nil {
@@ -166,15 +182,6 @@ struct Swatch: View {
             .scaleEffect(hover && !Motion.reduced ? 1.15 : 1)
             .animation(Motion.smooth, value: hover)
             .contentShape(Circle())
-            .hover($hover)
-            .onTapGesture(perform: action)
-            .help(label)
-            .background(AuditMark(label: label))
-            .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(label)
-            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
-            .accessibilityAction(.default, action)
     }
 }
 
@@ -240,7 +247,7 @@ struct Select<T: Hashable>: View {
             }
             .padding(.leading, compact ? 12 : 11).padding(.trailing, compact ? 11 : 10)
             .frame(minWidth: compact ? 108 : nil, maxWidth: block ? .infinity : nil).frame(height: height)
-            .box(pal.bg, border: open || s.focus ? pal.text3 : s.hover ? pal.borderStrong : pal.border, radius: compact ? 8 : 10)
+            .box(s.down ? pal.active : pal.bg, border: open || s.focus ? pal.text3 : s.hover ? pal.borderStrong : pal.border, radius: compact ? 8 : 10)
             .animation(Motion.quick, value: s.hover)
             .animation(Motion.quick, value: open)
         }
@@ -411,7 +418,7 @@ struct DialogLayer<Panel: View>: View {
     @Environment(\.windowSize) private var win
 
     var body: some View {
-        let sheet = narrow && place == .center, square = narrow && place != .right
+        let sheet = narrow && place == .center, square = narrow && place != .right, still = Motion.reduced
         let pad: CGFloat = sheet ? 0 : place == .right ? 14 : 16
         let w = sheet && !ownSize ? win.width : min(narrow && place == .palette ? .infinity : width, win.width - 2 * pad)
         let limit = sheet && !ownSize || narrow && place == .palette ? min(win.height * 0.92, win.height - (Chrome.shared.full ? 24 : 52)) : place == .palette ? min(540, win.height * 0.76) : place == .right ? win.height - 28 : min(win.height * maxShare, maxHeight)
@@ -419,7 +426,7 @@ struct DialogLayer<Panel: View>: View {
         ZStack(alignment: sheet ? .bottom : place == .right ? .trailing : place == .palette ? .top : .center) {
             // A dialog opened from another one doesn't dim it again, as Base UI's nested dialogs.
             (parent > 0 ? .clear : pal.overlay.color).contentShape(Rectangle()).onTapGesture(perform: onClose)
-                .opacity(shown ? 1 : 0).animation(Motion.ease(0.18), value: shown)
+                .opacity(shown ? 1 : 0).animation(Motion.fade(0.18), value: shown)
                 .accessibilityHidden(true)
             FitHeight(width: w, height: place == .right ? limit : height.map { min($0, limit) }, limit: limit) { panel.frame(maxHeight: place == .right || height != nil ? .infinity : nil, alignment: .top) }
                 .background(pal.bg.color)
@@ -430,10 +437,10 @@ struct DialogLayer<Panel: View>: View {
                 .onTapGesture {}
                 .padding(pad)
                 .padding(.top, place == .palette ? (narrow ? (Chrome.shared.full ? 12 : 40) : min(win.height * 0.14, 120)) - pad : 0)
-                .scaleEffect(shown || place == .right ? 1 : 0.98)
-                .offset(x: place == .right && !shown ? w : 0, y: place != .right && !shown ? 6 : 0)
+                .scaleEffect(shown || still || place == .right ? 1 : 0.98)
+                .offset(x: place == .right && !shown && !still ? w : 0, y: place != .right && !shown && !still ? 6 : 0)
                 .opacity(shown ? 1 : 0)
-                .animation(Motion.smooth, value: shown)
+                .animation(Motion.fade(0.22), value: shown)
                 .accessibilityElement(children: .contain).accessibilityLabel(label).accessibilityAddTraits(.isModal)
         }
         .frame(width: win.width, height: win.height)

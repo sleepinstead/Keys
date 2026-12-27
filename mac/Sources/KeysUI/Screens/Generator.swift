@@ -75,9 +75,10 @@ struct Generator: View {
                 } else {
                     Press(label: copied ? "Copied" : "Copy", disabled: value.isEmpty, scale: 0.97, action: copy) { s in
                         HStack(spacing: 6) {
-                            if copied { Icon("Check", 15, stroke: 2.6) } else { Icon("Copy", 15) }
-                            Txt(copied ? "Copied" : "Copy", 13, 550, pal.onPrimary, lines: 1)
+                            ZStack { if copied { Icon("Check", 15, stroke: 2.6).transition(Pop.icon) } else { Icon("Copy", 15).transition(.identity) } }.frame(width: 15, height: 15)
+                            ZStack { if copied { Txt("Copied", 13, 550, pal.onPrimary, lines: 1).transition(Pop.word) } else { Txt("Copy", 13, 550, pal.onPrimary, lines: 1).transition(.identity) } }
                         }
+                        .animation(Motion.quick, value: copied)
                         .foregroundStyle(pal.onPrimary.color).padding(.horizontal, 12).frame(minWidth: 88).frame(height: 32)
                         .box(s.hover ? pal.primaryHover : pal.primary, radius: 8)
                         .animation(Motion.quick, value: s.hover)
@@ -145,7 +146,7 @@ struct Generator: View {
                 Txt(sample, 12, 400, pal.text4, mono: true).fixedSize()
             }
             .padding(.horizontal, 13).frame(height: 40)
-            .box(pal.bg, border: on ? pal.text3 : s.hover ? pal.borderStrong : pal.border, radius: 10)
+            .box(s.fill(pal, pal.bg, pal.bg), border: on ? pal.text3 : s.hover ? pal.borderStrong : pal.border, radius: 10)
             .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: on)
         }
     }
@@ -161,7 +162,7 @@ struct Generator: View {
         }, action: { set(\.separator, s.0) }) { p in
             Txt(s.1, 14, 400, on ? pal.onPrimary : pal.text2, mono: true, lines: 1).fixedSize()
                 .padding(.horizontal, 12).frame(minWidth: 40).frame(height: 34)
-                .box(on ? pal.primary : pal.bg, border: on ? pal.primary : p.hover ? pal.borderStrong : pal.border, radius: 8)
+                .box(on ? pal.primary : p.fill(pal, pal.bg, pal.bg), border: on ? pal.primary : p.hover ? pal.borderStrong : pal.border, radius: 8)
                 .animation(Motion.reduced ? nil : .easeInOut(duration: 0.12), value: on)
         }
         .fixedSize()

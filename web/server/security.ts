@@ -2,7 +2,7 @@ import type { NextFunction, Request, Response } from 'express';
 
 const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
 
-export const API_HEADER = 'x-keys-request';
+const API_HEADER = 'x-keys-request';
 /** Carries the session token. Not a cookie: browsers share cookies with every other app on localhost, whatever its port. */
 export const SESSION_HEADER = 'x-keys-session';
 

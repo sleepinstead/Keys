@@ -28,11 +28,11 @@ import type { BrowserPairing } from '../shared/types.ts';
  * shared or planted file can't bring pairings with it. Same file and format as the desktop app.
  */
 
-export const EXTENSION_HEADER = 'x-keys-extension';
+const EXTENSION_HEADER = 'x-keys-extension';
 /** `<timestamp>.<nonce>.<HMAC>`: the extension proves it holds the pairing key without sending it. */
-export const EXTENSION_AUTH_HEADER = 'x-keys-extension-auth';
+const EXTENSION_AUTH_HEADER = 'x-keys-extension-auth';
 /** HMAC of the request's nonce: Keys proves it is Keys before the extension trusts an answer or sends a password. */
-export const EXTENSION_PROOF_HEADER = 'x-keys-proof';
+const EXTENSION_PROOF_HEADER = 'x-keys-proof';
 const SKEW_MS = 2 * 60_000;
 
 const PAIR_TTL_MS = 3 * 60_000;
@@ -102,7 +102,7 @@ export function matchesSite(entryUrl: string, pageUrl: string): boolean {
 }
 
 /** Any of a login's websites. */
-export const matchesEntry = (e: { url: string; urls: string[] }, pageUrl: string) => [e.url, ...e.urls].some((u) => matchesSite(u, pageUrl));
+const matchesEntry = (e: { url: string; urls: string[] }, pageUrl: string) => [e.url, ...e.urls].some((u) => matchesSite(u, pageUrl));
 
 interface Deps {
   vault: Vault;
@@ -369,10 +369,6 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
   });
 
   /**
-   * Offering to save what was typed into a sign-in form. `check` only says what saving would do
-   * (nothing is written); `save` needs the person's click on the prompt, which the extension enforces.
-   */
-  /**
    * The saved login a submitted one would update: same username, one of its websites is exactly this site.
    * (Filling also works on subdomains, but a subdomain must never overwrite its parent's password.)
    */
@@ -401,6 +397,10 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
     return { url, site, username, password };
   };
 
+  /**
+   * Offering to save what was typed into a sign-in form. `check` only says what saving would do
+   * (nothing is written); `save` needs the person's click on the prompt, which the extension enforces.
+   */
   ext.post('/save/check', json, (req, res) => {
     pairingOf(req, res);
     const key = keyFor(false);
@@ -416,7 +416,7 @@ export function createExtensionApi({ vault, storage, sessions, quick, appUrl }: 
     const existing = loginFor(key, url, username);
     if (existing) {
       if (existing.password === password) return void res.json({ status: 'same', id: existing.id });
-      const { id: _i, createdAt: _c, updatedAt: _u, passwordUpdatedAt: _p, history: _h, breach: _b, ...input } = existing;
+      const { id: _i, createdAt: _c, updatedAt: _u, revision: _r, passwordUpdatedAt: _p, history: _h, breach: _b, ...input } = existing;
       vault.updateEntry(key, existing.id, { ...input, password });
       return void res.json({ status: 'updated', id: existing.id });
     }

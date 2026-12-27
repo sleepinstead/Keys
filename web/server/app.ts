@@ -17,7 +17,7 @@ import { DB_FILE } from './db.ts';
 import { Storage } from './storage.ts';
 import { Presence } from './sharing.ts';
 
-export interface AppOptions {
+interface AppOptions {
   /** Only tests override this (with ':memory:'). */
   dbFile?: string;
   allowedOrigins: string[];
@@ -35,7 +35,10 @@ export function createApp(opts: AppOptions) {
   // Tests use an in-memory database; the app uses the file the user chose (or the default).
   const storage = opts.dbFile === ':memory:' ? new Storage({ memory: true }) : new Storage({ defaultFile: opts.dbFile ?? DB_FILE });
   const vault = new Vault(storage);
-  const sessions = new SessionManager(() => vault.getSettings().autoLockMinutes * 60_000);
+  const sessions = new SessionManager(
+    () => vault.getSettings().autoLockMinutes * 60_000,
+    () => vault.getSettings().lockOnSleep,
+  );
   const quick = new QuickUnlock();
   const auto = new AutoUnlock(opts.dbFile === ':memory:' ? null : undefined);
 
